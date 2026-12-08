@@ -19,7 +19,7 @@ test('new watch pages keep main-domain URLs, cache safely, and reject mutations'
   globalThis.fetch = async url => {
     calls++;
     assert.equal(String(url), 'https://backend.example/public/uploads/' + slug + '/');
-    return new Response('<html>Video with ads</html>');
+    return new Response('<html><body>Video with ads</body></html>');
   };
   const pending = [];
   const context = { waitUntil: promise => pending.push(promise) };
@@ -27,7 +27,9 @@ test('new watch pages keep main-domain URLs, cache safely, and reject mutations'
   const first = await worker.fetch(request, {}, context);
   assert.equal(first.status, 200);
   assert.equal(first.headers.get('X-Robots-Tag'), null);
-  assert.match(await first.text(), /Video with ads/);
+  const page = await first.text();
+  assert.match(page, /Video with ads/);
+  assert.equal(page.split('data-id="juicyads-native-ads"').length - 1, 1);
   await Promise.all(pending);
   assert.equal((await worker.fetch(request, {}, context)).status, 200);
   assert.equal(calls, 1);

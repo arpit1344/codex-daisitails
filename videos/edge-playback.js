@@ -74,7 +74,11 @@ async function uploadPage(request, path, context) {
     });
     const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'public, max-age=30' });
-    const response = new Response(source.body, { status: 200, headers });
+    let html = await source.text();
+    if (path !== '/api/uploads/' && !html.includes('data-id="juicyads-native-ads"')) {
+      html = html.replace('</body>', '<!-- JuicyAds Native Interstitials v1.0 -->\n<script type="text/javascript" data-id="juicyads-native-ads" data-ad-zone="1137813" data-targets="a" src="https://js.juicyads.com/juicyads.native-ads.min.js"></script>\n</body>');
+    }
+    const response = new Response(html, { status: 200, headers });
     context.waitUntil(cache.put(key, response.clone()));
     return response;
   } catch {
