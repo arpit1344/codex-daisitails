@@ -6,24 +6,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Upload video · Video Tales</title>
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{% static 'videos/upload-queue.js' %}"></script>
   <script defer src="{% static 'videos/telegram-upload.js' %}"></script>
   <link rel="stylesheet" href="{% static 'videos/style.css' %}">
 </head>
 <body>
-<main style="max-width: 32rem; margin: 2rem auto; padding: 1rem">
-  <h1>Upload video</h1>
+<main style="max-width: 48rem; margin: 2rem auto; padding: 1rem">
+  <h1>Upload videos</h1>
   <form id="upload" action="{% url 'telegram_upload_action' %}" method="post" data-max-bytes="{{ upload_max_bytes }}">
     {% csrf_token %}
-    <p><label>Title <input name="title" maxlength="200" required></label></p>
-    <p><label>Video <input name="video" type="file" accept=".mp4,.webm,.ogv" required></label><br>MP4, WebM or OGV up to 500 MB.</p>
-    <p>A thumbnail will be picked automatically from your video.</p>
-    <p><label>Custom thumbnail (optional) <input name="thumbnail" type="file" accept="image/*"></label></p>
-    <img id="thumbnail-preview" alt="Selected video thumbnail" hidden style="max-width:100%;max-height:220px">
-    <button type="submit">Upload draft</button>
-    <button id="publish" type="button" hidden>Publish and send link</button>
+    <p><label>Select one or more videos <input name="video" type="file" accept=".mp4,.webm,.ogv" multiple required></label><br>MP4, WebM or OGV, up to 500 MB per file.</p>
+    <p>Set each video's title below. Thumbnails are picked automatically during upload; a custom image is optional.</p>
+    <div id="upload-items"></div>
+    <p><label><input type="checkbox" id="auto-publish"> Publish each video automatically after uploading and send its preview/link</label></p>
+    <button type="submit">Upload videos / retry failed</button>
+    <button id="publish" type="button" hidden>Publish saved drafts</button>
   </form>
   <p id="status" role="status"></p>
-  <a id="watch" hidden>Watch video</a>
+  <p>Keep this page open. Files upload one at a time; successful drafts are kept if another file fails.</p>
 </main>
 </body>
 </html>

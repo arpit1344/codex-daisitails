@@ -110,6 +110,9 @@ def webhook(request):
             from .telegram_channels import handle
             if handle(message):
                 return JsonResponse({'ok': True})
+            from .telegram_titles import handle as handle_title
+            if handle_title(message):
+                return JsonResponse({'ok': True})
             text = message.get('text', '')
             if text.startswith('/preview '):
                 try:
@@ -134,7 +137,7 @@ def webhook(request):
                 return JsonResponse({'ok': True})
             from .telegram_jobs import forward_limit
             bot_call('sendMessage', chat_id=admin_id(),
-                     text=f'Send or forward a video here (up to {forward_limit() // 1_000_000} MB). I will upload it and send a video preview with the website link. Add a caption for the title. Use /connect to connect a channel, /channel to check it, or /disconnect to stop channel posting. For larger videos, use the upload button.',
+                     text=f'Send or forward multiple videos here (up to {forward_limit() // 1_000_000} MB each). They will be queued individually. Add a caption for the title, reply to each upload acknowledgement with a title, or use /title last Your title. Use /connect to connect a channel, /channel to check it, or /disconnect to stop channel posting. The upload page also supports multiple videos.',
                      reply_markup={'inline_keyboard': [[{
                          'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'},
                      }]]})

@@ -117,3 +117,25 @@ remove it or set it to 0 so startup recovery cannot overwrite a newly chosen
 password during its active window. If Telegram access is lost, recovery through
 the Render environment remains available using the existing time-limited
 bootstrap-admin mechanism; no public password-reset bypass is added.
+
+
+## Bulk uploads and titles
+
+On the upload page select multiple videos. Review the separate title field for
+each file, then upload drafts. A checkbox can publish each successful file
+automatically; otherwise Publish saved drafts publishes only completed drafts.
+Each file keeps its own signed ticket and upload state. Retrying a failed batch
+does not re-upload successful drafts. The page must remain open, and its Telegram
+authorization still expires after two hours. Limits apply per file, not to the
+combined selection. Unsupported browser codecs may require a custom thumbnail.
+
+In Telegram, select and forward multiple videos: each update becomes its own
+durable job, including files in one album. Captions supply titles. Numeric-only
+filenames receive a generic readable title instead of just their numbers.
+Reply to an individual acknowledgement with the title you want for that file.
+You can also send `/title last Your chosen title` or
+`/title https://video-tales.pages.dev/videos/VIDEO-SLUG/ Your chosen title`.
+Only the configured owner can edit titles. Published website titles update with
+the usual catalog/cache delay. The bot attempts to edit captions on its recorded
+owner/channel preview messages; old messages without saved IDs require a new
+`/preview VIDEO_LINK`. Copies forwarded elsewhere are not edited automatically.

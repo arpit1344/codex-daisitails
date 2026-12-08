@@ -129,6 +129,9 @@ class TelegramVideoJob(models.Model):
     destination_chat_id = models.CharField(max_length=40, blank=True)
     owner_delivered = models.BooleanField(default=False)
     channel_delivered = models.BooleanField(default=False)
+    acknowledgement_message_id = models.BigIntegerField(null=True, blank=True)
+    owner_message_id = models.BigIntegerField(null=True, blank=True)
+    channel_message_id = models.BigIntegerField(null=True, blank=True)
 
 
 class TelegramDestination(models.Model):

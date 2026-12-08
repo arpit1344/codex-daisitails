@@ -63,14 +63,19 @@ def enqueue(update, message, media):
     caption = str(message.get('caption') or '').strip()
     duration = media.get('duration', 0)
     duration = min(duration, 86400) if isinstance(duration, int) and duration >= 0 else 0
-    _, created = TelegramVideoJob.objects.get_or_create(update_id=update_id, defaults={
+    fallback = Path(filename).stem.replace('_', ' ').strip()
+    if not re.search(r'[^\W\d_]', fallback, re.UNICODE):
+        fallback = 'Video ' + timezone.localtime().strftime('%d %b %H:%M')
+    job, created = TelegramVideoJob.objects.get_or_create(update_id=update_id, defaults={
         'owner_id': admin_id(), 'file_id': file_id, 'filename': filename, 'file_size': size,
-        'title': (caption.splitlines()[0] if caption else Path(filename).stem)[:200] or 'New video',
+        'title': (caption.splitlines()[0] if caption else fallback)[:200] or 'New video',
         'description': caption[:4000], 'duration': duration,
         'destination_chat_id': destination(),
     })
     if created:
-        bot_call('sendMessage', chat_id=admin_id(), text='Video received. Uploading and generating a thumbnail; I will send the website link here.')
+        reply = bot_call('sendMessage', chat_id=admin_id(), text=f'Received: {filename}\nTitle: {job.title}\nUploading and preparing your preview. Reply to this message with a new title to rename this video, or use /title last Your title.')
+        if isinstance(reply, dict) and isinstance(reply.get('message_id'), int):
+            TelegramVideoJob.objects.filter(pk=job.pk).update(acknowledgement_message_id=reply['message_id'])
 
 
 def download(job, destination):
@@ -177,8 +182,10 @@ def send_preview(video, owner):
     request = Request(f'{api_base()}/bot{token()}/sendVideo', data=b''.join(parts),
                       headers={'Content-Type': 'multipart/form-data; boundary=' + boundary})
     with urlopen(request, timeout=90) as response:
-        if not json.load(response).get('ok'):
+        result = json.load(response)
+        if not result.get('ok'):
             raise OSError('Telegram rejected video preview')
+        return result.get('result', {}).get('message_id')
 
 
 def create_video(job):
@@ -201,6 +208,8 @@ def create_video(job):
             with cover.open('rb') as stream:
                 video.thumbnail = File(stream, name=cover.name)
                 with transaction.atomic():
+                    current = TelegramVideoJob.objects.select_for_update().get(pk=job.pk)
+                    video.title = current.title
                     video.is_published = True
                     video.save()
                     job.video = video
@@ -232,12 +241,13 @@ def process_next():
     try:
         video = job.video or create_video(job)
         if not job.owner_delivered:
-            send_preview(video, job.owner_id)
-            TelegramVideoJob.objects.filter(pk=job.pk).update(owner_delivered=True)
+            message_id = send_preview(video, job.owner_id)
+            TelegramVideoJob.objects.filter(pk=job.pk).update(owner_delivered=True, owner_message_id=message_id if isinstance(message_id, int) else None)
         from .telegram_channels import destination
         if job.destination_chat_id and not job.channel_delivered and destination() == job.destination_chat_id:
-            send_preview(video, job.destination_chat_id)
-            TelegramVideoJob.objects.filter(pk=job.pk).update(channel_delivered=True)
+            video.refresh_from_db(fields=['title'])
+            message_id = send_preview(video, job.destination_chat_id)
+            TelegramVideoJob.objects.filter(pk=job.pk).update(channel_delivered=True, channel_message_id=message_id if isinstance(message_id, int) else None)
         TelegramVideoJob.objects.filter(pk=job.pk).update(status='done', error='')
     except Exception:
         failed = job.attempts >= 3
