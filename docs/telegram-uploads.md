@@ -16,7 +16,7 @@ rules. A lifecycle rule for `video-tales/telegram-staging/` can expire abandoned
 uploads where supported.
 
 In the owner's private bot chat, send `/start` and tap **Upload Video**. Select
-a title and video (MP4, WebM or OGV, up to 250 MiB). The browser extracts and
+a title and video (MP4, WebM or OGV, up to 500 MB / 500,000,000 bytes). The browser extracts and
 previews a thumbnail from the video automatically. A custom thumbnail (up to
 5 MiB) is optional, and is also a fallback for unsupported browser codecs.
 The video uploads directly to private storage and is saved as a draft. Tap
@@ -40,7 +40,9 @@ and sends the main-site watch link back to the owner. No Mini App is needed.
 
 Telegram's hosted Bot API limits downloads to 20 MB; this flow conservatively
 accepts up to 20,000,000 bytes. Larger files receive a clear message offering
-the existing direct-storage upload page. Larger chat-forward downloads require
+the existing 500 MB direct-storage upload page. Upload URLs allow one hour to
+start a request; finish/publish tickets and Telegram authorization expire after
+two hours. Larger chat-forward downloads require
 a separately hosted local Telegram Bot API server, which is not configured.
 
 Webhook redeliveries reuse the existing job. Failed work retries up to three

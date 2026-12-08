@@ -116,7 +116,7 @@ form.addEventListener('submit', async (event) => {
     if (!pending) {
       const video = form.elements.video.files[0];
       if (!video) throw new Error('Choose a video first.');
-      if (video.size > 250 * 1024 * 1024) throw new Error('Choose a video up to 250 MiB.');
+      if (video.size > Number(form.dataset.maxBytes)) throw new Error('Choose a video up to 500 MB.');
       const thumbnail = form.elements.thumbnail.files[0] || await (automaticThumbnail || pickThumbnail(video));
       if (thumbnail.size > 5 * 1024 * 1024) throw new Error('Choose a thumbnail up to 5 MiB.');
       const upload = await action('start', {

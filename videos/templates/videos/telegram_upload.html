@@ -12,10 +12,10 @@
 <body>
 <main style="max-width: 32rem; margin: 2rem auto; padding: 1rem">
   <h1>Upload video</h1>
-  <form id="upload" action="{% url 'telegram_upload_action' %}" method="post">
+  <form id="upload" action="{% url 'telegram_upload_action' %}" method="post" data-max-bytes="{{ upload_max_bytes }}">
     {% csrf_token %}
     <p><label>Title <input name="title" maxlength="200" required></label></p>
-    <p><label>Video <input name="video" type="file" accept=".mp4,.webm,.ogv" required></label><br>MP4, WebM or OGV up to 250 MiB.</p>
+    <p><label>Video <input name="video" type="file" accept=".mp4,.webm,.ogv" required></label><br>MP4, WebM or OGV up to 500 MB.</p>
     <p>A thumbnail will be picked automatically from your video.</p>
     <p><label>Custom thumbnail (optional) <input name="thumbnail" type="file" accept="image/*"></label></p>
     <img id="thumbnail-preview" alt="Selected video thumbnail" hidden style="max-width:100%;max-height:220px">

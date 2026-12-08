@@ -22,7 +22,7 @@ from .models import Video
 
 
 EXTENSIONS = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg'}
-MAX_BYTES = 250 * 1024 * 1024
+MAX_BYTES = 500_000_000
 SALT = 'telegram-video-upload'
 
 
@@ -108,7 +108,7 @@ def webhook(request):
 
 @require_GET
 def upload_page(request):
-    return render(request, 'videos/telegram_upload.html')
+    return render(request, 'videos/telegram_upload.html', {'upload_max_bytes': MAX_BYTES})
 
 
 @require_POST
@@ -130,12 +130,12 @@ def upload_action(request):
             size = int(request.POST.get('size', '0'))
             title = request.POST.get('title', '').strip()
             if extension not in EXTENSIONS or not 8 <= size <= MAX_BYTES or not 1 <= len(title) <= 200:
-                return JsonResponse({'error': 'Choose an MP4, WebM or OGV up to 250 MiB and enter a title.'}, status=400)
+                return JsonResponse({'error': 'Choose an MP4, WebM or OGV up to 500 MB and enter a title.'}, status=400)
             upload = {'id': uuid4().hex, 'extension': extension, 'size': size, 'title': title, 'owner': admin_id()}
             key = f'{prefix}/telegram-staging/{upload["id"]}{extension}'
             url = client.generate_presigned_url('put_object', Params={
                 'Bucket': bucket, 'Key': key, 'ContentType': EXTENSIONS[extension], 'ContentLength': size,
-            }, ExpiresIn=900)
+            }, ExpiresIn=3600)
             return JsonResponse({'url': url, 'type': EXTENSIONS[extension], 'ticket': signing.dumps(upload, salt=SALT)})
 
         upload = signing.loads(request.POST.get('ticket', ''), salt=SALT, max_age=7200)

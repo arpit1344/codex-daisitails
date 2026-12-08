@@ -73,6 +73,18 @@ class TelegramUploadTests(TestCase):
         response = self.client.post('/telegram/upload/action/', {'init_data': self.signed_user(7)})
         self.assertEqual(response.status_code, 403)
 
+    def test_upload_over_500_mb_is_rejected_before_signing_storage_url(self):
+        s3 = Mock()
+        storage = SimpleNamespace(bucket=SimpleNamespace(meta=SimpleNamespace(client=s3)),
+                                  bucket_name='uploads', location='video-tales')
+        with patch('videos.telegram.storages', {'default': storage}):
+            response = self.client.post('/telegram/upload/action/', {
+                'init_data': self.signed_user(42), 'action': 'start', 'title': 'Too large',
+                'filename': 'video.mp4', 'size': 500_000_001,
+            })
+        self.assertEqual(response.status_code, 400)
+        s3.generate_presigned_url.assert_not_called()
+
     @patch('videos.telegram.bot_call')
     def test_webhook_only_offers_upload_to_owner(self, bot_call):
         body = {'message': {'from': {'id': 42}, 'chat': {'type': 'private'}, 'text': '/start'}}
@@ -88,7 +100,7 @@ class TelegramUploadTests(TestCase):
     def test_large_upload_becomes_private_draft_then_public_watch_link(self, bot_call):
         s3 = Mock()
         s3.generate_presigned_url.return_value = 'https://storage.example/put'
-        size = 40 * 1024 * 1024
+        size = 500_000_000
         s3.head_object.return_value = {'ContentLength': size, 'ETag': '"etag"'}
         s3.get_object.return_value = {'Body': io.BytesIO(b'\x00\x00\x00\x18ftypmp42')}
         storage = SimpleNamespace(bucket=SimpleNamespace(meta=SimpleNamespace(client=s3)),

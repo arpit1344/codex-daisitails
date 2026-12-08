@@ -29,7 +29,7 @@ def enqueue(update, message, media):
         return
     if not isinstance(size, int) or not 8 <= size <= LIMIT:
         bot_call('sendMessage', chat_id=admin_id(),
-                 text='Telegram direct forwarding supports videos up to 20 MB. Use Upload Video for a larger file.',
+                 text='Telegram direct forwarding supports videos up to 20 MB. Use Upload Video for files up to 500 MB.',
                  reply_markup={'inline_keyboard': [[{'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'}}]]})
         return
     update_id = update.get('update_id')
