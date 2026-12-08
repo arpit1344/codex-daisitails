@@ -1,0 +1,27 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upload video · Video Tales</title>
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{% static 'videos/telegram-upload.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'videos/style.css' %}">
+</head>
+<body>
+<main style="max-width: 32rem; margin: 2rem auto; padding: 1rem">
+  <h1>Upload video</h1>
+  <form id="upload" action="{% url 'telegram_upload_action' %}" method="post">
+    {% csrf_token %}
+    <p><label>Title <input name="title" maxlength="200" required></label></p>
+    <p><label>Video <input name="video" type="file" accept=".mp4,.webm,.ogv" required></label><br>MP4, WebM or OGV up to 250 MiB.</p>
+    <p><label>Thumbnail <input name="thumbnail" type="file" accept="image/*" required></label></p>
+    <button type="submit">Upload draft</button>
+    <button id="publish" type="button" hidden>Publish and send link</button>
+  </form>
+  <p id="status" role="status"></p>
+  <a id="watch" hidden>Watch video</a>
+</main>
+</body>
+</html>

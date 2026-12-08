@@ -1,3 +1,13 @@
 from django.urls import path
-from . import views
-urlpatterns = [path('', views.home, name='home'), path('videos/', views.video_list, name='video_list'), path('videos/<slug:slug>/', views.video_detail, name='video_detail')]
+
+from . import telegram, views
+
+urlpatterns = [
+    path('', views.home, name='home'),
+    path('videos/', views.video_list, name='video_list'),
+    path('videos/<slug:slug>/', views.video_detail, name='video_detail'),
+    path('videos/<slug:slug>/play/', views.public_playback, name='public_playback'),
+    path('telegram/webhook/', telegram.webhook, name='telegram_webhook'),
+    path('telegram/upload/', telegram.upload_page, name='telegram_upload'),
+    path('telegram/upload/action/', telegram.upload_action, name='telegram_upload_action'),
+]

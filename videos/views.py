@@ -68,3 +68,10 @@ def video_detail(request, slug):
         structured_data['duration'] = f'PT{video.duration_seconds}S'
     structured_json = json.dumps(structured_data, ensure_ascii=False).replace('<', '\\u003c')
     return render(request, 'videos/detail.html', {'video': video, 'related': related, 'canonical_url': canonical_url, 'meta_description': video.meta_description, 'social_image': image_url, 'structured_data': structured_json})
+
+
+def public_playback(request, slug):
+    video = get_object_or_404(Video, slug=slug, is_published=True)
+    response = redirect(video.file.url)
+    response['Cache-Control'] = 'private, no-store'
+    return response
