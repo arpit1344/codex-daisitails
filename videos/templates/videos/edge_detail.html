@@ -22,6 +22,8 @@
     color: #fff;
     font-weight: 700;
     white-space: nowrap;
+    cursor: pointer;
+    font: inherit;
     box-shadow: 0 3px 14px #0008;
   }
   .edge-play-button:hover { background: #0f459f; }
@@ -39,7 +41,7 @@
 <div class="video-player{% if playback_url %} edge-video-player{% endif %}">
   {% if playback_url %}
     <video id="edge-player" controls playsinline preload="none" src="{{ playback_url }}" {% if video.edge_thumbnail %}poster="{{ video.edge_thumbnail }}"{% endif %}></video>
-    <a id="edge-play" class="edge-play-button" href="{{ watch_url }}"><span aria-hidden="true">▶</span> Play video</a>
+    <button id="edge-play" class="edge-play-button" type="button"><span aria-hidden="true">▶</span> Play video</button>
   {% elif video.edge_thumbnail %}<img src="{{ video.edge_thumbnail }}" alt="Thumbnail for {{ video.title }}">{% endif %}
 </div>
 <section class="video-info">

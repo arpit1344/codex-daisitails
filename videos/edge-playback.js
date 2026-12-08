@@ -96,7 +96,11 @@ async function uploadPage(request, path, context) {
     if (path !== '/api/uploads/' && !html.includes('data-juicy-float="1137814"')) {
       html = html.replace('</body>', '<!-- Start JuicyAds Float Ad -->\n<script type="text/javascript" data-juicy-float="1137814">juicy_adzone = \'1137814\';</script>\n<script type="text/javascript" src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>\n<!-- End JuicyAds Float Ad -->\n</body>');
     }
-    if (path !== '/api/uploads/') html = injectJuicyBanners(html);
+    if (path !== '/api/uploads/') {
+      html = html.replace(/<a\b([^>]*\bid="edge-play"[^>]*)>([\s\S]*?)<\/a>/g,
+        (_, attrs, content) => '<button type="button"' + attrs.replace(/\s+href="[^"]*"/g, '') + '>' + content + '</button>');
+      html = injectJuicyBanners(html);
+    }
     if (path !== '/api/uploads/' && !html.includes('jp.php?c=4474z233t254u4r2p2f4y2c4a4')) {
       html = html.replace('</body>', juicyPopUnder + '\n</body>');
     }

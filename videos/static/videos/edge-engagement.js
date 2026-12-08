@@ -55,7 +55,7 @@ document.querySelector('#edge-player')?.addEventListener('playing', () => {
   if (ready && !viewed) void syncEngagement('view');
 });
 recordActivity('open');
-document.querySelector('#edge-play')?.addEventListener('click', () => recordActivity('click'));
+document.querySelector('#edge-player')?.addEventListener('vt-play-click', () => recordActivity('click'));
 void activity.then(() => syncEngagement());
 setInterval(() => {
   if (!document.hidden) void syncEngagement();

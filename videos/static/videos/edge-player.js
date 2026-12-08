@@ -21,18 +21,32 @@ player.addEventListener('waiting', () => {
 });
 player.addEventListener('playing', () => {
   link.hidden = true;
+  link.disabled = false;
   status.textContent = '';
 });
 player.addEventListener('error', () => {
   link.hidden = false;
-  status.textContent = 'Playback is unavailable. You can try the original video page.';
-  link.textContent = 'Open original video page';
+  link.disabled = false;
+  status.textContent = 'Video could not load. Tap Retry video to request it again.';
+  link.textContent = 'Retry video';
 });
 link.addEventListener('click', (event) => {
-  if (player.error) return;
   event.preventDefault();
+  event.stopImmediatePropagation();
+  player.dispatchEvent(new CustomEvent('vt-play-click'));
   status.textContent = 'Loading video…';
-  player.play().catch(() => {
-    if (!player.error) status.textContent = 'Tap the player to start playback.';
-  });
-});
+  if (player.error) player.load();
+  link.disabled = true;
+  // Keep play() in the user's click event for mobile browser playback permission.
+  try {
+    Promise.resolve(player.play()).catch(() => {
+      link.hidden = false;
+      if (!player.error) status.textContent = 'Tap Play video or the player controls to start playback.';
+    }).finally(() => { link.disabled = false; });
+  } catch {
+    link.disabled = false;
+    status.textContent = 'Tap the player controls to start playback.';
+  }
+}, true);
+// Native video controls must keep their own click behavior without activating page-level ads.
+player.addEventListener('click', event => event.stopPropagation(), true);
