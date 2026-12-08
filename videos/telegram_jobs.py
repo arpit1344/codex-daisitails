@@ -1,0 +1,152 @@
+"""Durable, owner-only Telegram file downloads and automatic publication."""
+from datetime import timedelta
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from urllib.request import Request, build_opener
+
+import imageio_ffmpeg
+from django.core.files import File
+from django.db import transaction
+from django.utils import timezone
+
+from .importer import NoRedirect
+from .models import TelegramVideoJob, Video
+from .telegram import EXTENSIONS, admin_id, bot_call, origin, token
+
+LIMIT = 20_000_000
+PUBLIC = 'https://video-tales.pages.dev'
+
+
+def enqueue(update, message, media):
+    filename = str(media.get('file_name', 'video.mp4'))[:255]
+    extension = Path(filename).suffix.lower()
+    size = media.get('file_size')
+    if extension not in EXTENSIONS:
+        bot_call('sendMessage', chat_id=admin_id(), text='Send an MP4, WebM or OGV video. Other document formats are not supported.')
+        return
+    if not isinstance(size, int) or not 8 <= size <= LIMIT:
+        bot_call('sendMessage', chat_id=admin_id(),
+                 text='Telegram direct forwarding supports videos up to 20 MB. Use Upload Video for a larger file.',
+                 reply_markup={'inline_keyboard': [[{'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'}}]]})
+        return
+    update_id = update.get('update_id')
+    file_id = media.get('file_id')
+    if not isinstance(update_id, int) or not isinstance(file_id, str) or not 1 <= len(file_id) <= 512:
+        return
+    caption = str(message.get('caption') or '').strip()
+    duration = media.get('duration', 0)
+    duration = min(duration, 86400) if isinstance(duration, int) and duration >= 0 else 0
+    _, created = TelegramVideoJob.objects.get_or_create(update_id=update_id, defaults={
+        'owner_id': admin_id(), 'file_id': file_id, 'filename': filename, 'file_size': size,
+        'title': (caption.splitlines()[0] if caption else Path(filename).stem)[:200] or 'New video',
+        'description': caption[:4000], 'duration': duration,
+    })
+    if created:
+        bot_call('sendMessage', chat_id=admin_id(), text='Video received. Uploading and generating a thumbnail; I will send the website link here.')
+
+
+def download(job, destination):
+    info = bot_call('getFile', file_id=job.file_id)
+    remote = info.get('file_path', '')
+    if (not re.fullmatch(r'[A-Za-z0-9_./-]+', remote) or remote.startswith('/')
+            or any(part in ('.', '..') for part in remote.split('/'))):
+        raise ValueError('Invalid Telegram file path')
+    size = info.get('file_size', job.file_size)
+    if not isinstance(size, int) or not 8 <= size <= LIMIT:
+        raise ValueError('Video exceeds Telegram download limit')
+    request = Request(f'https://api.telegram.org/file/bot{token()}/{remote}')
+    deadline = time.monotonic() + 180
+    received = 0
+    with build_opener(NoRedirect).open(request, timeout=20) as response, destination.open('wb') as output:
+        while True:
+            chunk = response.read(128 * 1024)
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > LIMIT or time.monotonic() > deadline:
+                raise ValueError('Download limit exceeded')
+            output.write(chunk)
+    if received != size:
+        raise ValueError('Incomplete Telegram download')
+    with destination.open('rb') as source:
+        header = source.read(16)
+    extension = destination.suffix
+    if not {'.mp4': header[4:8] == b'ftyp', '.webm': header.startswith(b'\x1aE\xdf\xa3'),
+            '.ogv': header.startswith(b'OggS')}[extension]:
+        raise ValueError('Unsupported video data')
+
+
+def extract_thumbnail(source, target, duration):
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-loglevel', 'error',
+        '-protocol_whitelist', 'file,pipe', '-ss', '1' if duration > 2 else '0',
+        '-i', str(source), '-frames:v', '1', '-an', '-sn', '-dn',
+        '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease',
+        '-q:v', '3', '-y', str(target),
+    ], check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not target.is_file() or target.stat().st_size == 0:
+        raise ValueError('Could not generate thumbnail')
+
+
+def create_video(job):
+    video = Video(title=job.title, slug='telegram-' + job.pk.hex, description=job.description)
+    if job.duration:
+        video.duration = (f'{job.duration // 3600}:{job.duration // 60 % 60:02d}:{job.duration % 60:02d}'
+                          if job.duration >= 3600 else f'{job.duration // 60}:{job.duration % 60:02d}')
+    try:
+        with tempfile.TemporaryDirectory(prefix='video-tales-') as directory:
+            source = Path(directory) / ('video' + Path(job.filename).suffix.lower())
+            cover = Path(directory) / 'thumbnail.jpg'
+            download(job, source)
+            extract_thumbnail(source, cover, job.duration)
+            with source.open('rb') as stream:
+                video.file.save(source.name, File(stream), save=False)
+            with cover.open('rb') as stream:
+                video.thumbnail = File(stream, name=cover.name)
+                with transaction.atomic():
+                    video.is_published = True
+                    video.save()
+                    job.video = video
+                    job.save(update_fields=['video'])
+    except Exception:
+        if video.file and video.file._committed:
+            video.file.delete(save=False)
+        if video.thumbnail and video.thumbnail._committed:
+            video.thumbnail.delete(save=False)
+        raise
+    return video
+
+
+def process_next():
+    now = timezone.now()
+    TelegramVideoJob.objects.filter(status='processing', started_at__lt=now - timedelta(minutes=20)).update(
+        status='queued', next_attempt=now)
+    job = TelegramVideoJob.objects.filter(status='queued', next_attempt__lte=now).order_by('created_at').first()
+    if not job or not TelegramVideoJob.objects.filter(pk=job.pk, status='queued').update(
+            status='processing', started_at=now, attempts=job.attempts + 1):
+        return False
+    job.attempts += 1
+    if job.owner_id != admin_id():
+        TelegramVideoJob.objects.filter(pk=job.pk).update(status='failed', error='Owner configuration changed.')
+        return True
+    try:
+        video = job.video or create_video(job)
+        link = PUBLIC + video.get_absolute_url()
+        bot_call('sendMessage', chat_id=job.owner_id, text=f'{video.title}\n\n{link}',
+                 reply_markup={'inline_keyboard': [[{'text': 'Watch video', 'url': link}]]})
+        TelegramVideoJob.objects.filter(pk=job.pk).update(status='done', error='')
+    except Exception:
+        failed = job.attempts >= 3
+        TelegramVideoJob.objects.filter(pk=job.pk).update(
+            status='failed' if failed else 'queued', next_attempt=now + timedelta(seconds=30 * job.attempts),
+            error='Video processing or delivery failed. Retry by sending the video again.')
+        if failed:
+            try:
+                bot_call('sendMessage', chat_id=job.owner_id,
+                         text='I could not finish processing this video. Please send it again. Use MP4 (H.264) up to 20 MB.')
+            except OSError:
+                pass
+    return True

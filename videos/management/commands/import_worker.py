@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from videos.importer import process_next
 from videos.models import VideoImport
+from videos.telegram_jobs import process_next as process_telegram
 
 
 class Command(BaseCommand):
@@ -19,7 +20,8 @@ class Command(BaseCommand):
         while True:
             close_old_connections()
             VideoImport.objects.filter(status='processing', started_at__lt=timezone.now() - timedelta(hours=1)).update(status='failed', error='Worker stopped during import. Retry this job from admin.', finished_at=timezone.now())
-            processed = process_next()
+            telegram_processed = process_telegram()
+            processed = process_next() or telegram_processed
             if options['once']:
                 return
             if not processed:

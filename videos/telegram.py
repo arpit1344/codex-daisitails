@@ -82,7 +82,8 @@ def webhook(request):
     if not secret or not hmac.compare_digest(secret.encode(), supplied.encode()):
         return JsonResponse({}, status=403)
     try:
-        message = json.loads(request.body).get('message', {})
+        update = json.loads(request.body)
+        message = update.get('message', {})
     except (ValueError, AttributeError):
         return JsonResponse({}, status=400)
     if (
@@ -90,7 +91,13 @@ def webhook(request):
         and str(message.get('from', {}).get('id')) == admin_id()
     ):
         try:
-            bot_call('sendMessage', chat_id=admin_id(), text='Choose a video from your phone.',
+            media = message.get('video') or message.get('document')
+            if media:
+                from .telegram_jobs import enqueue
+                enqueue(update, message, media)
+                return JsonResponse({'ok': True})
+            bot_call('sendMessage', chat_id=admin_id(),
+                     text='Send or forward a video here (up to 20 MB). I will upload it, generate its thumbnail and send the website link. Add a caption to use it as the title. For larger videos, use the upload button.',
                      reply_markup={'inline_keyboard': [[{
                          'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'},
                      }]]})

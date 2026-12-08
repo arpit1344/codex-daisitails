@@ -16,9 +16,11 @@ rules. A lifecycle rule for `video-tales/telegram-staging/` can expire abandoned
 uploads where supported.
 
 In the owner's private bot chat, send `/start` and tap **Upload Video**. Select
-a title, video (MP4, WebM or OGV, up to 250 MiB) and thumbnail (up to 5 MiB).
+a title and video (MP4, WebM or OGV, up to 250 MiB). The browser extracts and
+previews a thumbnail from the video automatically. A custom thumbnail (up to
+5 MiB) is optional, and is also a fallback for unsupported browser codecs.
 The video uploads directly to private storage and is saved as a draft. Tap
-**Publish and send link** to publish and receive its thumbnail and Render watch
+**Publish and send link** to publish and receive its thumbnail and main-site watch
 link in the same chat. Retry publishing if Telegram message delivery fails.
 
 The bot sends the main `video-tales.pages.dev` watch link. The Cloudflare Worker
@@ -27,4 +29,22 @@ placements. The static catalog fetches published upload cards in the background
 and refreshes every minute. Responses are cached for 30 seconds. The existing
 static videos and assets are preserved. Newly uploaded pages and thumbnails
 still depend on Render and object storage being available.
-Directly sending video files to the bot chat is not supported by this flow.
+## Direct send or forward
+
+Send or forward an MP4, WebM or OGV video to the bot's private chat from the
+configured owner account. Add a caption to use its first line as the title.
+The webhook queues the file in PostgreSQL and immediately returns. The existing
+import worker downloads it from Telegram, extracts a video frame using bundled
+FFmpeg, stores the video and thumbnail in object storage, publishes the video,
+and sends the main-site watch link back to the owner. No Mini App is needed.
+
+Telegram's hosted Bot API limits downloads to 20 MB; this flow conservatively
+accepts up to 20,000,000 bytes. Larger files receive a clear message offering
+the existing direct-storage upload page. Larger chat-forward downloads require
+a separately hosted local Telegram Bot API server, which is not configured.
+
+Webhook redeliveries reuse the existing job. Failed work retries up to three
+times; message delivery retries reuse a saved video. A stopped processing job
+is recovered after twenty minutes. Do not log Telegram file download URLs:
+they contain the bot token. End-to-end delivery still requires a real owner
+Telegram message after deploying the migration and worker changes.

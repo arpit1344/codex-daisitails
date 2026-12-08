@@ -1,5 +1,6 @@
 import io
 import re
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -7,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.core.validators import FileExtensionValidator, MaxValueValidator
 from django.db import models
 from django.urls import reverse
+from django.utils import timezone
 
 class Category(models.Model):
     name = models.CharField(max_length=80, unique=True)
@@ -104,3 +106,22 @@ class VideoImport(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class TelegramVideoJob(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    update_id = models.BigIntegerField(unique=True)
+    owner_id = models.CharField(max_length=30)
+    file_id = models.CharField(max_length=512)
+    filename = models.CharField(max_length=255)
+    file_size = models.PositiveBigIntegerField()
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    duration = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=12, default='queued', db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    video = models.OneToOneField(Video, null=True, blank=True, on_delete=models.SET_NULL)
+    error = models.CharField(max_length=200, blank=True)
