@@ -92,3 +92,28 @@ returned. The management dashboard and its Django data endpoint require staff
 login. Apply `videos/edge-engagement.sql` to D1 before publishing the Worker.
 For 500 MB chat forwarding, follow `docs/free-vps-telegram-guide.md`; preparing
 those files does not provision a server or activate the new limit on Render.
+
+
+## Admin password recovery
+
+The public catalog no longer links to admin. Keep the admin/dashboard URLs in
+personal bookmarks. The admin login page's Forgot login credentials link opens
+instructions for the already authorized Telegram owner account.
+
+Send `/resetpassword` to the bot, or open its `?start=reset_password` link and
+press Start. The bot sends the owner a protected, non-previewed HTTPS reset link.
+It is never sent to a connected channel. The link uses Django's password-reset
+token generator, expires after 15 minutes, and is invalidated by changing the
+password. Django's password validators and CSRF protection remain enabled.
+
+Recovery targets only the configured active superuser named by
+`DJANGO_SUPERUSER_USERNAME`. Links use `ADMIN_SITE_ORIGIN` if configured, otherwise
+`TELEGRAM_SITE_ORIGIN`; no request Host header is used to construct them. Existing
+email infrastructure is not required. Access to the configured Telegram owner
+account is therefore an admin recovery credential; protect that account.
+
+If an old `DJANGO_ADMIN_RECOVERY_UNTIL` environment override is still present,
+remove it or set it to 0 so startup recovery cannot overwrite a newly chosen
+password during its active window. If Telegram access is lost, recovery through
+the Render environment remains available using the existing time-limited
+bootstrap-admin mechanism; no public password-reset bypass is added.

@@ -102,6 +102,11 @@ def webhook(request):
         and str(message.get('from', {}).get('id')) == admin_id()
     ):
         try:
+            command = (message.get('text') or '').strip()
+            if command in ('/resetpassword', '/start reset_password'):
+                from .recovery import send_reset_link
+                send_reset_link()
+                return JsonResponse({'ok': True})
             from .telegram_channels import handle
             if handle(message):
                 return JsonResponse({'ok': True})
