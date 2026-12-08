@@ -1,5 +1,11 @@
 const backend = __BACKEND_ORIGIN__;
 const published = __PUBLISHED_VIDEOS__;
+const juicyBanner = `<div class="juicy-banner" style="display:flex;justify-content:center;margin:1rem auto">
+<!-- JuicyAds v3.0 -->
+<script type="text/javascript" data-cfasync="false" async src="https://poweredby.jads.co/js/jads.js"></script>
+<ins id="1137816" data-width="308" data-height="286" style="flex:none"></ins>
+<script type="text/javascript" data-cfasync="false" async>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone':1137816});</script>
+<!-- JuicyAds END --></div>`;
 
 async function engagement(request, db, path, published) {
   const headers = new Headers({ 'Cache-Control': 'no-store' });
@@ -77,6 +83,12 @@ async function uploadPage(request, path, context) {
     let html = await source.text();
     if (path !== '/api/uploads/' && !html.includes('data-id="juicyads-native-ads"')) {
       html = html.replace('</body>', '<!-- JuicyAds Native Interstitials v1.0 -->\n<script type="text/javascript" data-id="juicyads-native-ads" data-ad-zone="1137813" data-targets="a" src="https://js.juicyads.com/juicyads.native-ads.min.js"></script>\n</body>');
+    }
+    if (path !== '/api/uploads/' && !html.includes('data-juicy-float="1137814"')) {
+      html = html.replace('</body>', '<!-- Start JuicyAds Float Ad -->\n<script type="text/javascript" data-juicy-float="1137814">juicy_adzone = \'1137814\';</script>\n<script type="text/javascript" src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>\n<!-- End JuicyAds Float Ad -->\n</body>');
+    }
+    if (path !== '/api/uploads/' && !html.includes('id="1137816"')) {
+      html = html.includes('</main>') ? html.replace('</main>', juicyBanner + '</main>') : html.replace('</body>', juicyBanner + '</body>');
     }
     const response = new Response(html, { status: 200, headers });
     context.waitUntil(cache.put(key, response.clone()));

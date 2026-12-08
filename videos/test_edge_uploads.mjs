@@ -30,6 +30,8 @@ test('new watch pages keep main-domain URLs, cache safely, and reject mutations'
   const page = await first.text();
   assert.match(page, /Video with ads/);
   assert.equal(page.split('data-id="juicyads-native-ads"').length - 1, 1);
+  assert.equal(page.split('data-juicy-float="1137814"').length - 1, 1);
+  assert.equal(page.split('id="1137816"').length - 1, 1);
   await Promise.all(pending);
   assert.equal((await worker.fetch(request, {}, context)).status, 200);
   assert.equal(calls, 1);
