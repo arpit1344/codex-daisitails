@@ -3,6 +3,8 @@ services:
     name: video-tales
     runtime: python
     plan: free
+    branch: main
+    autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
     startCommand: bash scripts/start.sh
     healthCheckPath: /health/
