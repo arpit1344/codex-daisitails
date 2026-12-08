@@ -9,6 +9,7 @@ from .importer import validate_source
 admin.site.site_header = 'Video Library Administration'
 admin.site.site_title = 'Video Library Admin'
 admin.site.index_title = 'Manage your content'
+admin.site.site_url = 'https://video-tales.pages.dev/videos/'
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
     prepopulated_fields = {'slug': ('name',)}
