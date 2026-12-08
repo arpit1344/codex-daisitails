@@ -119,9 +119,36 @@ function unavailable(status = 503) {
   });
 }
 
+async function linkHubData(request, context) {
+  const cache = caches.default;
+  const key = new Request(new URL('/api/links/', request.url));
+  const backupKey = new Request(new URL('/_link-hub-backup/', request.url));
+  const cached = await cache.match(key);
+  if (cached) return cached;
+  try {
+    const upstream = await fetch(new URL('/public/links/', backend), { redirect: 'manual' });
+    if (!upstream.ok) throw new Error('Link backend unavailable');
+    const data = await upstream.json();
+    if (!Array.isArray(data.links)) throw new Error('Invalid link data');
+    const response = Response.json(data, { headers: { 'Cache-Control': 'public, max-age=30', 'X-Robots-Tag': 'noindex' } });
+    const backup = Response.json(data, { headers: { 'Cache-Control': 'public, max-age=300', 'X-Robots-Tag': 'noindex' } });
+    context.waitUntil(Promise.all([cache.put(key, response.clone()), cache.put(backupKey, backup)]));
+    return response;
+  } catch {
+    return await cache.match(backupKey) || Response.json({ error: 'Links are temporarily unavailable.' }, {
+      status: 503, headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+}
+
 export default {
   async fetch(request, env, context) {
     const path = new URL(request.url).pathname;
+    if (path === '/api/links/') {
+      if (!['GET', 'HEAD'].includes(request.method)) return unavailable(405);
+      const response = await linkHubData(request, context);
+      return request.method === 'HEAD' ? new Response(null, response) : response;
+    }
     const uploadMatch = /^\/videos\/(telegram-[a-f0-9]{32})\/$/.exec(path);
     if (path === '/api/uploads/' || uploadMatch) {
       if (!['GET', 'HEAD'].includes(request.method)) return unavailable(405);

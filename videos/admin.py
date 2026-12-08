@@ -4,12 +4,22 @@ from django.urls import path, reverse
 from django.shortcuts import get_object_or_404, render
 from django.core.exceptions import PermissionDenied
 from django.utils.html import format_html
-from .models import Category, Video, Tag, VideoImport
+from .models import Category, Video, Tag, VideoImport, HubLink, HubProfile
 from .importer import validate_source
 admin.site.site_header = 'Video Library Administration'
 admin.site.site_title = 'Video Library Admin'
 admin.site.index_title = 'Manage your content'
 admin.site.site_url = 'https://video-tales.pages.dev/videos/'
+@admin.register(HubLink)
+class HubLinkAdmin(admin.ModelAdmin):
+    list_display = ['title', 'position', 'is_active', 'url']
+    list_editable = ['position', 'is_active']
+    readonly_fields = ['source_update_id', 'updated_at']
+    search_fields = ['title', 'url']
+
+@admin.register(HubProfile)
+class HubProfileAdmin(admin.ModelAdmin):
+    fields = ['title', 'bio', 'image', 'ads_enabled']
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
     prepopulated_fields = {'slug': ('name',)}

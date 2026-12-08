@@ -110,6 +110,9 @@ def webhook(request):
             from .telegram_channels import handle
             if handle(message):
                 return JsonResponse({'ok': True})
+            from .telegram_links import handle as handle_links
+            if handle_links(message, update.get('update_id')):
+                return JsonResponse({'ok': True})
             from .telegram_titles import handle as handle_title
             if handle_title(message):
                 return JsonResponse({'ok': True})

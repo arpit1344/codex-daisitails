@@ -63,6 +63,32 @@ test('existing static catalog remains served by the existing assets binding', as
   assert.equal(await response.text(), 'Existing catalog');
 });
 
+test('link hub data is cached with a bounded stale fallback and never gets ad HTML', async () => {
+  const saved = new Map();
+  globalThis.caches = { default: {
+    match: async request => saved.get(request.url)?.clone(),
+    put: async (request, response) => saved.set(request.url, response),
+  }};
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls++;
+    assert.equal(String(url), 'https://backend.example/public/links/');
+    return Response.json({ title: 'My links', links: [{ id: 1, title: 'Channel', url: 'https://t.me/channel' }] });
+  };
+  const pending = [];
+  const context = { waitUntil: promise => pending.push(promise) };
+  const request = new Request('https://video-tales.pages.dev/api/links/');
+  assert.equal((await (await worker.fetch(request, {}, context)).json()).title, 'My links');
+  await Promise.all(pending);
+  assert.equal((await worker.fetch(request, {}, context)).status, 200);
+  assert.equal(calls, 1);
+  saved.delete(request.url);
+  globalThis.fetch = async () => new Response('Unavailable', { status: 503 });
+  const backup = await worker.fetch(request, {}, context);
+  assert.equal((await backup.json()).links.length, 1);
+  assert.equal((await worker.fetch(new Request(request, { method: 'POST' }), {}, context)).status, 405);
+});
+
 test('analytics preserve baselines and deduplicate viewers across videos', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(await readFile(new URL('./edge-engagement.sql', import.meta.url), 'utf8'));

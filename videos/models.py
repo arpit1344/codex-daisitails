@@ -139,3 +139,29 @@ class TelegramDestination(models.Model):
     chat_id = models.CharField(max_length=40, blank=True)
     title = models.CharField(max_length=255, blank=True)
     awaiting_forward = models.BooleanField(default=False)
+
+
+class HubLink(models.Model):
+    title = models.CharField(max_length=120)
+    url = models.URLField(max_length=2000)
+    description = models.CharField(max_length=240, blank=True)
+    image = models.ImageField(upload_to='link-hub/%Y/%m/', blank=True)
+    position = models.PositiveIntegerField(default=10)
+    is_active = models.BooleanField(default=True)
+    source_update_id = models.BigIntegerField(null=True, blank=True, unique=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['position', 'pk']
+
+    def __str__(self):
+        return self.title
+
+
+class HubProfile(models.Model):
+    title = models.CharField(max_length=80, default='Video Tales')
+    bio = models.CharField(max_length=240, default='All my links, in one place.')
+    image = models.ImageField(upload_to='link-hub/profile/', blank=True)
+    ads_enabled = models.BooleanField(default=True)
+    pending_photo_link = models.ForeignKey(HubLink, null=True, blank=True, on_delete=models.SET_NULL)
+    pending_profile_photo = models.BooleanField(default=False)

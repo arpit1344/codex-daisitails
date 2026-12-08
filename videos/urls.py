@@ -1,8 +1,11 @@
 from django.urls import path
 
-from . import dashboard, public_uploads, telegram, views
+from . import dashboard, link_hub, public_uploads, telegram, views
 
 urlpatterns = [
+    path('links/', link_hub.page, name='link_hub'),
+    path('public/links/', link_hub.data, name='link_hub_data'),
+    path('api/links/', link_hub.data, name='link_hub_data_local'),
     path('dashboard/', dashboard.dashboard, name='dashboard'),
     path('dashboard/data/', dashboard.dashboard_data, name='dashboard_data'),
     path('', views.home, name='home'),
