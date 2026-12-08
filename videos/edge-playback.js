@@ -6,12 +6,27 @@ async function engagement(request, db, path, published) {
   const reply = (body, status = 200) => Response.json(body, { status, headers });
   if (!db) return reply({ error: 'Counts are temporarily unavailable.' }, 503);
 
+  if (path === '/api/engagement/stats/' && request.method === 'GET') {
+    const { results: views } = await db.prepare(`SELECT slug, SUM(views) AS views,
+      SUM(views > 0) AS unique_viewers, SUM(reaction = 1) AS likes,
+      SUM(reaction = -1) AS dislikes FROM video_visitors GROUP BY slug`).all();
+    const { results: activity } = await db.prepare('SELECT slug, SUM(opens) AS opens, SUM(play_clicks) AS play_clicks FROM video_activity GROUP BY slug').all();
+    const unique = await db.prepare('SELECT COUNT(DISTINCT visitor) AS count FROM video_visitors WHERE views > 0').first();
+    const videos = Object.fromEntries(Object.entries(published).map(([slug, baseline]) => [slug, {
+      views: baseline, unique_viewers: 0, likes: 0, dislikes: 0, opens: 0, play_clicks: 0,
+    }]));
+    for (const row of views) videos[row.slug] = { ...(videos[row.slug] || {}), ...row,
+      views: row.views + (published[row.slug] || 0) };
+    for (const row of activity) videos[row.slug] = { ...(videos[row.slug] || {}), ...row };
+    return reply({ videos, unique_viewers: unique.count, generated_at: new Date().toISOString() });
+  }
+
   if (path === '/api/engagement/' && request.method === 'GET') {
     const { results } = await db.prepare('SELECT slug, SUM(views) AS views FROM video_visitors GROUP BY slug').all();
     return reply(Object.fromEntries(results.filter(row => Object.hasOwn(published, row.slug) || /^telegram-[a-f0-9]{32}$/.test(row.slug)).map(row => [row.slug, row.views])));
   }
 
-  const match = /^\/api\/engagement\/([\w-]+)\/(view|like|dislike|clear)?\/?$/.exec(path);
+  const match = /^\/api\/engagement\/([\w-]+)\/(view|like|dislike|clear|open|click)?\/?$/.exec(path);
   if (!match || !Object.hasOwn(published, match[1])) return reply({ error: 'Video not found.' }, 404);
   const [, slug, action] = match;
   if (request.method !== (action ? 'POST' : 'GET')) return reply({ error: 'Method not allowed.' }, 405);
@@ -28,6 +43,10 @@ async function engagement(request, db, path, published) {
     await db.prepare(`INSERT INTO video_visitors (slug, visitor, views, last_view_day) VALUES (?, ?, 1, ?)
       ON CONFLICT(slug, visitor) DO UPDATE SET views = views + 1, last_view_day = excluded.last_view_day
       WHERE last_view_day IS NULL OR last_view_day < excluded.last_view_day`).bind(slug, visitor, day).run();
+  } else if (action === 'open' || action === 'click') {
+    const column = action === 'open' ? 'opens' : 'play_clicks';
+    await db.prepare(`INSERT INTO video_activity (slug, visitor, ${column}) VALUES (?, ?, 1)
+      ON CONFLICT(slug, visitor) DO UPDATE SET ${column} = ${column} + 1`).bind(slug, visitor).run();
   } else if (action) {
     const reaction = { like: 1, dislike: -1, clear: 0 }[action];
     await db.prepare(`INSERT INTO video_visitors (slug, visitor, reaction) VALUES (?, ?, ?)

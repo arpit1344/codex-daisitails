@@ -125,3 +125,26 @@ class ForwardUploadTests(TestCase):
         with self.assertRaises(ValueError), patch('videos.telegram_jobs.build_opener') as opener:
             download(self.make_job(), Path(self.directory.name) / 'clip.mp4')
         opener.assert_not_called()
+
+    @patch('videos.telegram_jobs.bot_call')
+    def test_local_api_enables_500_mb_queue_and_bounds_shared_file_paths(self, call):
+        from .telegram_jobs import enqueue, forward_limit
+        with tempfile.TemporaryDirectory() as shared, patch.dict('os.environ', {
+            'TELEGRAM_API_BASE_URL': 'http://telegram-api:8081', 'TELEGRAM_LOCAL_FILE_ROOT': shared,
+        }):
+            self.assertEqual(forward_limit(), 500_000_000)
+            enqueue({'update_id': 777}, {}, {'file_name': 'clip.mp4', 'file_id': 'large-file', 'file_size': 500_000_000})
+            self.assertTrue(TelegramVideoJob.objects.filter(update_id=777).exists())
+            sample = Path(shared) / 'clip.mp4'
+            contents = b'\x00\x00\x00\x18ftypmp42'
+            sample.write_bytes(contents)
+            job = self.make_job()
+            call.return_value = {'file_path': str(sample), 'file_size': len(contents)}
+            destination = Path(self.directory.name) / 'download.mp4'
+            download(job, destination)
+            self.assertEqual(destination.read_bytes(), contents)
+            outside = Path(self.directory.name) / 'outside.mp4'
+            outside.write_bytes(contents)
+            call.return_value = {'file_path': str(outside), 'file_size': len(contents)}
+            with self.assertRaises(ValueError):
+                download(job, destination)

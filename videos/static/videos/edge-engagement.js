@@ -7,6 +7,12 @@ let ready = false;
 let viewed = false;
 let started = false;
 
+// Serialize analytics calls with reactions so the first request establishes one visitor cookie.
+let activity = Promise.resolve();
+function recordActivity(action) {
+  activity = activity.then(() => fetch(endpoint + action + '/', { method: 'POST', keepalive: true })).catch(() => {});
+}
+
 async function syncEngagement(action = '') {
   if (busy) return;
   busy = true;
@@ -48,7 +54,9 @@ document.querySelector('#edge-player')?.addEventListener('playing', () => {
   started = true;
   if (ready && !viewed) void syncEngagement('view');
 });
-void syncEngagement();
+recordActivity('open');
+document.querySelector('#edge-play')?.addEventListener('click', () => recordActivity('click'));
+void activity.then(() => syncEngagement());
 setInterval(() => {
   if (!document.hidden) void syncEngagement();
 }, 30000);

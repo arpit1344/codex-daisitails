@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import json
+import os
 from uuid import uuid4
 from urllib.request import Request, build_opener, urlopen
 
@@ -16,34 +17,43 @@ from django.utils import timezone
 
 from .importer import NoRedirect
 from .models import TelegramVideoJob, Video
-from .telegram import EXTENSIONS, admin_id, bot_call, origin, token
+from .telegram import EXTENSIONS, admin_id, api_base, bot_call, origin, token
 
 LIMIT = 20_000_000
 PUBLIC = 'https://video-tales.pages.dev'
 
 
+def forward_limit():
+    return 500_000_000 if (os.environ.get('TELEGRAM_LOCAL_FILE_ROOT') and api_base() != 'https://api.telegram.org') else LIMIT
+
+
 def enqueue_share(video, resend=False):
+    from .telegram_channels import destination
     job, created = TelegramVideoJob.objects.get_or_create(video=video, defaults={
         'update_id': -video.pk, 'owner_id': admin_id(), 'file_id': '',
         'filename': Path(video.file.name).name, 'file_size': 0, 'title': video.title,
         'duration': video.duration_seconds,
+        'destination_chat_id': destination(),
     })
     if resend and not created and job.status in ('done', 'failed'):
         TelegramVideoJob.objects.filter(pk=job.pk).update(
-            status='queued', attempts=0, next_attempt=timezone.now(), owner_id=admin_id(), error='')
+            status='queued', attempts=0, next_attempt=timezone.now(), owner_id=admin_id(), error='',
+            owner_delivered=False, channel_delivered=False, destination_chat_id=destination())
     return job
 
 
 def enqueue(update, message, media):
+    from .telegram_channels import destination
     filename = str(media.get('file_name', 'video.mp4'))[:255]
     extension = Path(filename).suffix.lower()
     size = media.get('file_size')
     if extension not in EXTENSIONS:
         bot_call('sendMessage', chat_id=admin_id(), text='Send an MP4, WebM or OGV video. Other document formats are not supported.')
         return
-    if not isinstance(size, int) or not 8 <= size <= LIMIT:
+    limit = forward_limit()
+    if not isinstance(size, int) or not 8 <= size <= limit:
         bot_call('sendMessage', chat_id=admin_id(),
-                 text='Telegram direct forwarding supports videos up to 20 MB. Use Upload Video for files up to 500 MB.',
+                 text=f'Telegram direct forwarding on this server supports videos up to {limit // 1_000_000} MB. Use Upload Video for files up to 500 MB.',
                  reply_markup={'inline_keyboard': [[{'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'}}]]})
         return
     update_id = update.get('update_id')
@@ -57,6 +67,7 @@ def enqueue(update, message, media):
         'owner_id': admin_id(), 'file_id': file_id, 'filename': filename, 'file_size': size,
         'title': (caption.splitlines()[0] if caption else Path(filename).stem)[:200] or 'New video',
         'description': caption[:4000], 'duration': duration,
+        'destination_chat_id': destination(),
     })
     if created:
         bot_call('sendMessage', chat_id=admin_id(), text='Video received. Uploading and generating a thumbnail; I will send the website link here.')
@@ -65,22 +76,31 @@ def enqueue(update, message, media):
 def download(job, destination):
     info = bot_call('getFile', file_id=job.file_id)
     remote = info.get('file_path', '')
-    if (not re.fullmatch(r'[A-Za-z0-9_./-]+', remote) or remote.startswith('/')
+    root = os.environ.get('TELEGRAM_LOCAL_FILE_ROOT')
+    local = None
+    if root and forward_limit() > LIMIT:
+        root = Path(root).resolve(strict=True)
+        local = Path(remote).resolve(strict=True)
+        if not local.is_relative_to(root) or not local.is_file():
+            raise ValueError('Telegram file is outside the shared storage directory')
+    elif (not re.fullmatch(r'[A-Za-z0-9_./-]+', remote) or remote.startswith('/')
             or any(part in ('.', '..') for part in remote.split('/'))):
         raise ValueError('Invalid Telegram file path')
     size = info.get('file_size', job.file_size)
-    if not isinstance(size, int) or not 8 <= size <= LIMIT:
+    limit = forward_limit()
+    if not isinstance(size, int) or not 8 <= size <= limit:
         raise ValueError('Video exceeds Telegram download limit')
-    request = Request(f'https://api.telegram.org/file/bot{token()}/{remote}')
-    deadline = time.monotonic() + 180
+    request = Request(f'{api_base()}/file/bot{token()}/{remote}') if not local else None
+    deadline = time.monotonic() + (1800 if local else 180)
     received = 0
-    with build_opener(NoRedirect).open(request, timeout=20) as response, destination.open('wb') as output:
+    source = local.open('rb') if local else build_opener(NoRedirect).open(request, timeout=20)
+    with source as response, destination.open('wb') as output:
         while True:
             chunk = response.read(128 * 1024)
             if not chunk:
                 break
             received += len(chunk)
-            if received > LIMIT or time.monotonic() > deadline:
+            if received > limit or time.monotonic() > deadline:
                 raise ValueError('Download limit exceeded')
             output.write(chunk)
     if received != size:
@@ -154,7 +174,7 @@ def send_preview(video, owner):
         raise ValueError('Preview is too large')
     parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="video"; filename="preview.mp4"\r\nContent-Type: video/mp4\r\n\r\n'.encode(),
                   clip, f'\r\n--{boundary}--\r\n'.encode()])
-    request = Request(f'https://api.telegram.org/bot{token()}/sendVideo', data=b''.join(parts),
+    request = Request(f'{api_base()}/bot{token()}/sendVideo', data=b''.join(parts),
                       headers={'Content-Type': 'multipart/form-data; boundary=' + boundary})
     with urlopen(request, timeout=90) as response:
         if not json.load(response).get('ok'):
@@ -198,7 +218,8 @@ def create_video(job):
 
 def process_next():
     now = timezone.now()
-    TelegramVideoJob.objects.filter(status='processing', started_at__lt=now - timedelta(minutes=20)).update(
+    lease_minutes = 60 if forward_limit() > LIMIT else 20
+    TelegramVideoJob.objects.filter(status='processing', started_at__lt=now - timedelta(minutes=lease_minutes)).update(
         status='queued', next_attempt=now)
     job = TelegramVideoJob.objects.filter(status='queued', next_attempt__lte=now).order_by('created_at').first()
     if not job or not TelegramVideoJob.objects.filter(pk=job.pk, status='queued').update(
@@ -210,7 +231,13 @@ def process_next():
         return True
     try:
         video = job.video or create_video(job)
-        send_preview(video, job.owner_id)
+        if not job.owner_delivered:
+            send_preview(video, job.owner_id)
+            TelegramVideoJob.objects.filter(pk=job.pk).update(owner_delivered=True)
+        from .telegram_channels import destination
+        if job.destination_chat_id and not job.channel_delivered and destination() == job.destination_chat_id:
+            send_preview(video, job.destination_chat_id)
+            TelegramVideoJob.objects.filter(pk=job.pk).update(channel_delivered=True)
         TelegramVideoJob.objects.filter(pk=job.pk).update(status='done', error='')
     except Exception:
         failed = job.attempts >= 3

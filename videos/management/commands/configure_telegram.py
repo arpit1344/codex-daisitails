@@ -6,11 +6,14 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.files.storage import storages
 from botocore.exceptions import ClientError, BotoCoreError
 
-from videos.telegram import admin_id, bot_call, origin, token, webhook_secret
+from videos.telegram import admin_id, api_base, bot_call, origin, token, webhook_secret
 
 
 class Command(BaseCommand):
     help = 'Configure Telegram upload webhook using the host environment.'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--migrate-from-cloud', action='store_true', help='Explicitly log out from the hosted Bot API before registering this local server.')
 
     def handle(self, *args, **options):
         if not token() or not origin() or not admin_id():
@@ -26,6 +29,10 @@ class Command(BaseCommand):
             raise CommandError('Invalid TELEGRAM_WEBHOOK_SECRET format.')
         target = origin() + '/telegram/webhook/'
         try:
+            if options.get('migrate_from_cloud'):
+                if api_base() == 'https://api.telegram.org':
+                    raise CommandError('Configure the local API origin before migrating.')
+                bot_call('logOut', _base='https://api.telegram.org')
             current = bot_call('getWebhookInfo') or {}
             if current.get('url') not in ('', target):
                 raise CommandError('Bot already has another webhook. Remove it before configuring this host.')

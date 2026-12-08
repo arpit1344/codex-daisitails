@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 
 const source = (await readFile(new URL('./edge-playback.js', import.meta.url), 'utf8'))
   .replace('__BACKEND_ORIGIN__', '"https://backend.example"')
@@ -50,4 +51,32 @@ test('existing static catalog remains served by the existing assets binding', as
     ASSETS: { fetch: async () => new Response('Existing catalog') },
   }, {});
   assert.equal(await response.text(), 'Existing catalog');
+});
+
+test('analytics preserve baselines and deduplicate viewers across videos', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(await readFile(new URL('./edge-engagement.sql', import.meta.url), 'utf8'));
+  sqlite.exec(`INSERT INTO video_visitors (slug,visitor,views) VALUES ('old-video','same-browser',2),('${slug}','same-browser',3);
+    INSERT INTO video_activity(slug,visitor,opens,play_clicks) VALUES ('old-video','same-browser',4,2);`);
+  const db = { prepare(sql) {
+    const statement = sqlite.prepare(sql);
+    let args = [];
+    return { bind(...values) { args = values; return this; },
+      async all() { return { results: statement.all(...args) }; },
+      async first() { return statement.get(...args) || null; },
+      async run() { return statement.run(...args); } };
+  }};
+  const result = await worker.fetch(new Request('https://video-tales.pages.dev/api/engagement/stats/'), { ENGAGEMENT: db }, {});
+  const stats = await result.json();
+  assert.equal(stats.videos['old-video'].views, 9);
+  assert.equal(stats.videos['old-video'].play_clicks, 2);
+  assert.equal(stats.videos[slug].unique_viewers, 1);
+  assert.equal(stats.unique_viewers, 1);
+  assert.ok(!JSON.stringify(stats).includes('same-browser'));
+  const opened = await worker.fetch(new Request('https://video-tales.pages.dev/api/engagement/old-video/open/', {
+    method: 'POST', headers: { Origin: 'https://video-tales.pages.dev', Cookie: 'vt_visitor=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' },
+  }), { ENGAGEMENT: db }, {});
+  assert.equal(opened.status, 200);
+  assert.equal(sqlite.prepare('SELECT SUM(opens) AS count FROM video_activity').get().count, 5);
+  sqlite.close();
 });

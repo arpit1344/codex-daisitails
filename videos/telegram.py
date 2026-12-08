@@ -34,6 +34,16 @@ def token():
     return os.environ.get('TELEGRAM_BOT_TOKEN', '')
 
 
+def api_base():
+    value = os.environ.get('TELEGRAM_API_BASE_URL', 'https://api.telegram.org').rstrip('/')
+    parsed = urlsplit(value)
+    if (not parsed.hostname or parsed.username or parsed.password or parsed.path
+            or parsed.query or parsed.fragment or (parsed.scheme != 'https' and not (
+                parsed.scheme == 'http' and parsed.hostname in ('telegram-api', 'localhost', '127.0.0.1')))):
+        raise ValueError('Invalid Telegram API origin')
+    return value
+
+
 def origin():
     return os.environ.get('TELEGRAM_SITE_ORIGIN', '').rstrip('/')
 
@@ -61,13 +71,14 @@ def verified_admin(raw):
         return False
 
 
-def bot_call(method, **data):
+def bot_call(method, _base=None, **data):
     request = Request(
-        f'https://api.telegram.org/bot{token()}/{method}',
+        f'{_base or api_base()}/bot{token()}/{method}',
         data=json.dumps(data).encode(),
         headers={'Content-Type': 'application/json'},
     )
-    with urlopen(request, timeout=10) as response:
+    timeout = 600 if method == 'getFile' and api_base() != 'https://api.telegram.org' else 10
+    with urlopen(request, timeout=timeout) as response:
         result = json.load(response)
         if not result.get('ok'):
             raise OSError('Telegram rejected the request')
@@ -91,6 +102,9 @@ def webhook(request):
         and str(message.get('from', {}).get('id')) == admin_id()
     ):
         try:
+            from .telegram_channels import handle
+            if handle(message):
+                return JsonResponse({'ok': True})
             text = message.get('text', '')
             if text.startswith('/preview '):
                 try:
@@ -113,8 +127,9 @@ def webhook(request):
                 from .telegram_jobs import enqueue
                 enqueue(update, message, media)
                 return JsonResponse({'ok': True})
+            from .telegram_jobs import forward_limit
             bot_call('sendMessage', chat_id=admin_id(),
-                     text='Send or forward a video here (up to 20 MB). I will upload it, generate its thumbnail and send the website link. Add a caption to use it as the title. For larger videos, use the upload button.',
+                     text=f'Send or forward a video here (up to {forward_limit() // 1_000_000} MB). I will upload it and send a video preview with the website link. Add a caption for the title. Use /connect to connect a channel, /channel to check it, or /disconnect to stop channel posting. For larger videos, use the upload button.',
                      reply_markup={'inline_keyboard': [[{
                          'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'},
                      }]]})

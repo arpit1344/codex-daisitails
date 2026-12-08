@@ -1,4 +1,5 @@
 import time
+import os
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
@@ -20,7 +21,7 @@ class Command(BaseCommand):
         while True:
             close_old_connections()
             VideoImport.objects.filter(status='processing', started_at__lt=timezone.now() - timedelta(hours=1)).update(status='failed', error='Worker stopped during import. Retry this job from admin.', finished_at=timezone.now())
-            telegram_processed = process_telegram()
+            telegram_processed = process_telegram() if os.environ.get('TELEGRAM_PROCESS_JOBS', '1') == '1' else False
             processed = process_next() or telegram_processed
             if options['once']:
                 return

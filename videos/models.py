@@ -126,3 +126,13 @@ class TelegramVideoJob(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     video = models.OneToOneField(Video, null=True, blank=True, on_delete=models.SET_NULL)
     error = models.CharField(max_length=200, blank=True)
+    destination_chat_id = models.CharField(max_length=40, blank=True)
+    owner_delivered = models.BooleanField(default=False)
+    channel_delivered = models.BooleanField(default=False)
+
+
+class TelegramDestination(models.Model):
+    owner_id = models.CharField(max_length=30, primary_key=True)
+    chat_id = models.CharField(max_length=40, blank=True)
+    title = models.CharField(max_length=255, blank=True)
+    awaiting_forward = models.BooleanField(default=False)

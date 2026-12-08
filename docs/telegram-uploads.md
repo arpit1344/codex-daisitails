@@ -56,3 +56,39 @@ times; message delivery retries reuse a saved video. A stopped processing job
 is recovered after twenty minutes. Do not log Telegram file download URLs:
 they contain the bot token. End-to-end delivery still requires a real owner
 Telegram message after deploying the migration and worker changes.
+
+
+## Private channel publishing
+
+Add the bot as a channel administrator with Post Messages enabled. In the
+owner's private bot chat send `/connect`, then forward one message from that
+channel. Alternatively send `/connect -100CHANNEL_ID` (or a public @username).
+The bot verifies that the target is a channel and it has posting permission.
+Use `/channel` to inspect the connection and `/disconnect` to stop future posts.
+A private invite URL alone cannot be resolved as a Bot API chat ID. Channels
+that block forwarding require the numeric ID method.
+
+New upload jobs record the connected destination. The worker sends the preview
+and link to the owner and channel separately. Channel retries retain the owner
+success flag to avoid resending the owner's copy. Disconnecting or changing the
+channel prevents a queued job from posting to an old destination. Delivery is
+not exactly-once if a process stops between Telegram accepting a message and
+saving its delivery flag.
+
+## Statistics dashboard
+
+Open `/dashboard/` on the Django host and sign in with an admin/staff account.
+The page combines upload totals with Cloudflare D1 aggregate metrics, refreshes
+every 30 seconds, and exports CSV. Views retain existing baselines and count
+playback once per browser per UTC day. Link opens track watch-page visits;
+play clicks track the primary Play video button. Unique viewers are distinct
+browser cookies with playback, not verified people. Cookie deletion, devices
+and blocked requests affect these estimates. Existing clicks cannot be recovered.
+Adsterra clicks/revenue are not supplied by this website tracker.
+
+The aggregate `/api/engagement/stats/` endpoint returns counts only and is public;
+individual visitor identifiers, IP addresses and Telegram identities are never
+returned. The management dashboard and its Django data endpoint require staff
+login. Apply `videos/edge-engagement.sql` to D1 before publishing the Worker.
+For 500 MB chat forwarding, follow `docs/free-vps-telegram-guide.md`; preparing
+those files does not provision a server or activate the new limit on Render.

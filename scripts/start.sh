@@ -9,7 +9,9 @@ python manage.py import_worker &
 import_pid=$!
 gunicorn config.wsgi:application --bind "0.0.0.0:${PORT:-8000}" --workers 1 --threads 2 --timeout 120 --no-control-socket &
 web_pid=$!
-python manage.py configure_telegram || echo 'Telegram setup incomplete; check the Telegram environment settings.'
+if [ "${TELEGRAM_CONFIGURE_BOT:-1}" = "1" ]; then
+  python manage.py configure_telegram || echo 'Telegram setup incomplete; check the Telegram environment settings.'
+fi
 trap 'kill "$import_pid" "$web_pid" 2>/dev/null || true' EXIT
 trap 'exit 0' TERM INT
 wait -n "$import_pid" "$web_pid"

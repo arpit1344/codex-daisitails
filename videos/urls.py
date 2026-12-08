@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import public_uploads, telegram, views
+from . import dashboard, public_uploads, telegram, views
 
 urlpatterns = [
+    path('dashboard/', dashboard.dashboard, name='dashboard'),
+    path('dashboard/data/', dashboard.dashboard_data, name='dashboard_data'),
     path('', views.home, name='home'),
     path('videos/', views.video_list, name='video_list'),
     path('videos/<slug:slug>/', views.video_detail, name='video_detail'),
