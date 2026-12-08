@@ -1,11 +1,16 @@
 const backend = __BACKEND_ORIGIN__;
 const published = __PUBLISHED_VIDEOS__;
-const juicyBanner = `<div class="juicy-banner" style="display:flex;justify-content:center;margin:1rem auto">
-<!-- JuicyAds v3.0 -->
-<script type="text/javascript" data-cfasync="false" async src="https://poweredby.jads.co/js/jads.js"></script>
-<ins id="1137816" data-width="308" data-height="286" style="flex:none"></ins>
-<script type="text/javascript" data-cfasync="false" async>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone':1137816});</script>
-<!-- JuicyAds END --></div>`;
+function injectJuicyBanners(html) {
+  const zones = [[1137816, 308, 286], [1137817, 300, 100], [1137815, 300, 100]];
+  const missing = zones.filter(([id]) => !html.includes('id="' + id + '"'));
+  if (!missing.length) return html;
+  const library = html.includes('https://poweredby.jads.co/js/jads.js') ? ''
+    : '<script type="text/javascript" data-cfasync="false" async src="https://poweredby.jads.co/js/jads.js"></script>';
+  const slots = missing.map(([id, width, height]) => `<ins id="${id}" data-width="${width}" data-height="${height}" style="flex:none"></ins>
+<script type="text/javascript" data-cfasync="false" async>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone':${id}});</script>`).join('\n');
+  const banner = '<div class="juicy-banner" style="display:flex;flex-direction:column;align-items:center;gap:1rem;margin:1rem auto">' + library + slots + '</div>';
+  return html.includes('</main>') ? html.replace('</main>', banner + '</main>') : html.replace('</body>', banner + '</body>');
+}
 
 async function engagement(request, db, path, published) {
   const headers = new Headers({ 'Cache-Control': 'no-store' });
@@ -87,9 +92,7 @@ async function uploadPage(request, path, context) {
     if (path !== '/api/uploads/' && !html.includes('data-juicy-float="1137814"')) {
       html = html.replace('</body>', '<!-- Start JuicyAds Float Ad -->\n<script type="text/javascript" data-juicy-float="1137814">juicy_adzone = \'1137814\';</script>\n<script type="text/javascript" src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>\n<!-- End JuicyAds Float Ad -->\n</body>');
     }
-    if (path !== '/api/uploads/' && !html.includes('id="1137816"')) {
-      html = html.includes('</main>') ? html.replace('</main>', juicyBanner + '</main>') : html.replace('</body>', juicyBanner + '</body>');
-    }
+    if (path !== '/api/uploads/') html = injectJuicyBanners(html);
     const response = new Response(html, { status: 200, headers });
     context.waitUntil(cache.put(key, response.clone()));
     return response;
