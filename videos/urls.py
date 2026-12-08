@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import telegram, views
+from . import public_uploads, telegram, views
 
 urlpatterns = [
     path('', views.home, name='home'),
@@ -10,4 +10,6 @@ urlpatterns = [
     path('telegram/webhook/', telegram.webhook, name='telegram_webhook'),
     path('telegram/upload/', telegram.upload_page, name='telegram_upload'),
     path('telegram/upload/action/', telegram.upload_action, name='telegram_upload_action'),
+    path('public/uploads/', public_uploads.cards, name='public_upload_cards'),
+    path('public/uploads/<slug:slug>/', public_uploads.detail, name='public_upload_detail'),
 ]

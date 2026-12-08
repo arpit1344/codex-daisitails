@@ -148,7 +148,7 @@ def upload_action(request):
                 return JsonResponse({'error': 'Add a thumbnail in Django admin first.'}, status=400)
             if not video.is_published:
                 Video.objects.filter(pk=video.pk).update(is_published=True)
-            link = origin() + video.get_absolute_url()
+            link = 'https://video-tales.pages.dev' + video.get_absolute_url()
             bot_call('sendPhoto', chat_id=admin_id(), photo=video.thumbnail.url,
                      caption=f"{video.title}\n{link}", reply_markup={'inline_keyboard': [[{'text': 'Watch video', 'url': link}]]})
             return JsonResponse({'link': link})

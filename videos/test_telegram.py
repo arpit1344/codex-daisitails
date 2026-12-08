@@ -47,6 +47,19 @@ class TelegramUploadTests(TestCase):
                                 secret_token='test-secret', allowed_updates=['message'],
                                 drop_pending_updates=False)
 
+    @patch('videos.management.commands.configure_telegram.bot_call', return_value={'url': ''})
+    def test_setup_adds_upload_cors_without_removing_existing_origins(self, bot_call):
+        s3 = Mock()
+        original = {'AllowedOrigins': ['https://other.example'], 'AllowedMethods': ['GET']}
+        s3.get_bucket_cors.return_value = {'CORSRules': [original]}
+        storage = SimpleNamespace(bucket=SimpleNamespace(meta=SimpleNamespace(client=s3)), bucket_name='uploads')
+        with patch('videos.management.commands.configure_telegram.storages', {'default': storage}):
+            call_command('configure_telegram', stdout=io.StringIO())
+        rules = s3.put_bucket_cors.call_args.kwargs['CORSConfiguration']['CORSRules']
+        self.assertEqual(rules[0], original)
+        self.assertEqual(rules[1]['AllowedOrigins'], ['https://video.example'])
+        self.assertEqual(rules[1]['AllowedMethods'], ['PUT'])
+
     def test_fallback_secret_is_stable_and_accepts_authenticated_webhook(self):
         from .telegram import webhook_secret
         with patch.dict('os.environ', {'TELEGRAM_WEBHOOK_SECRET': ''}):
@@ -100,6 +113,6 @@ class TelegramUploadTests(TestCase):
             publish = self.client.post(url, {**data, 'action': 'publish'})
             self.assertEqual(publish.status_code, 200)
         self.assertEqual(self.client.get(video.get_absolute_url()).status_code, 200)
-        self.assertEqual(publish.json()['link'], 'https://video.example' + video.get_absolute_url())
+        self.assertEqual(publish.json()['link'], 'https://video-tales.pages.dev' + video.get_absolute_url())
         s3.copy_object.assert_called_once()
         bot_call.assert_called_once()

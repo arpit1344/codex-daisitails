@@ -21,6 +21,10 @@ The video uploads directly to private storage and is saved as a draft. Tap
 **Publish and send link** to publish and receive its thumbnail and Render watch
 link in the same chat. Retry publishing if Telegram message delivery fails.
 
-This publishes to Django/Render. The separate static Cloudflare catalog still
-requires an export and deployment before it lists newly published videos.
+The bot sends the main `video-tales.pages.dev` watch link. The Cloudflare Worker
+serves new upload watch pages from Django with the existing main-domain ad
+placements. The static catalog fetches published upload cards in the background
+and refreshes every minute. Responses are cached for 30 seconds. The existing
+static videos and assets are preserved. Newly uploaded pages and thumbnails
+still depend on Render and object storage being available.
 Directly sending video files to the bot chat is not supported by this flow.

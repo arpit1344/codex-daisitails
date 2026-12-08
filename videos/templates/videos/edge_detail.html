@@ -1,0 +1,70 @@
+{% extends 'videos/base.html' %}
+{% block title %}{{ video.meta_title }} · Video Tales{% endblock %}
+{% block social_title %}{{ video.meta_title }}{% endblock %}
+{% block twitter_title %}{{ video.meta_title }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/videos/edge-watch.css">
+<style>
+  .edge-video-player { position: relative; }
+  .edge-video-player video { min-height: 160px; }
+  .edge-play-button {
+    position: absolute;
+    inset: 42% auto auto 50%;
+    transform: translate(-50%, -50%);
+    display: inline-flex;
+    align-items: center;
+    gap: .65rem;
+    min-height: 52px;
+    padding: .75rem 1.35rem;
+    border: 2px solid #fff;
+    border-radius: 999px;
+    background: #1759c2;
+    color: #fff;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 3px 14px #0008;
+  }
+  .edge-play-button:hover { background: #0f459f; }
+  .edge-play-button:focus-visible { outline-color: #fff; }
+  .edge-play-button[hidden] { display: none; }
+  .video-engagement { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+  .video-engagement button { min-height: 44px; padding: .5rem .9rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+  .video-engagement button[aria-pressed="true"] { background: #1759c2; color: white; }
+</style>
+<a class="back" href="/videos/">← Back to videos</a>
+<div class="watch-layout">
+<div>
+<p class="eyebrow">{{ video.category.name|default:'Videos' }} · {{ video.language }}</p>
+<h1 class="watch-title">{{ video.title }}</h1>
+<div class="video-player{% if playback_url %} edge-video-player{% endif %}">
+  {% if playback_url %}
+    <video id="edge-player" controls playsinline preload="none" src="{{ playback_url }}" {% if video.edge_thumbnail %}poster="{{ video.edge_thumbnail }}"{% endif %}></video>
+    <a id="edge-play" class="edge-play-button" href="{{ watch_url }}"><span aria-hidden="true">▶</span> Play video</a>
+  {% elif video.edge_thumbnail %}<img src="{{ video.edge_thumbnail }}" alt="Thumbnail for {{ video.title }}">{% endif %}
+</div>
+<section class="video-info">
+  {% if engagement %}
+  <div id="video-engagement" class="video-engagement" data-slug="{{ video.slug }}">
+    <span id="view-count">{{ video.views }} views</span>
+    <button type="button" data-reaction="1" aria-pressed="false" disabled>👍 Like <span>0</span></button>
+    <button type="button" data-reaction="-1" aria-pressed="false" disabled>👎 Dislike <span>0</span></button>
+    <button type="button" id="watch-share" hidden>Copy link</button>
+    <span id="watch-share-status" role="status"></span>
+    <span id="engagement-status" role="status"></span>
+  </div>
+  <script defer src="/static/videos/edge-engagement.js"></script>
+  {% endif %}
+  <p class="date">{{ video.created_at|date:'M j, Y' }}{% if video.duration %} · {{ video.duration }}{% endif %}</p>
+  <p id="playback-status" role="status"></p>
+  {% if video.description %}<div class="description watch-description">{{ video.description|linebreaks }}</div>{% endif %}
+</section>
+</div>
+{% if related %}
+<aside class="watch-related" aria-labelledby="related-heading">
+  <h2 id="related-heading">Related videos</h2>
+  <div class="grid">{% for video in related %}{% include 'videos/card.html' %}{% endfor %}</div>
+</aside>
+{% endif %}
+</div>
+{% if playback_url %}<script defer src="/static/videos/edge-player.js?v=watch-layout"></script>{% else %}<p><a href="{{ watch_url }}">Play video</a></p>{% endif %}
+{% endblock %}

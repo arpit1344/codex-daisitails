@@ -1,0 +1,128 @@
+const backend = __BACKEND_ORIGIN__;
+const published = __PUBLISHED_VIDEOS__;
+
+async function engagement(request, db, path, published) {
+  const headers = new Headers({ 'Cache-Control': 'no-store' });
+  const reply = (body, status = 200) => Response.json(body, { status, headers });
+  if (!db) return reply({ error: 'Counts are temporarily unavailable.' }, 503);
+
+  if (path === '/api/engagement/' && request.method === 'GET') {
+    const { results } = await db.prepare('SELECT slug, SUM(views) AS views FROM video_visitors GROUP BY slug').all();
+    return reply(Object.fromEntries(results.filter(row => Object.hasOwn(published, row.slug) || /^telegram-[a-f0-9]{32}$/.test(row.slug)).map(row => [row.slug, row.views])));
+  }
+
+  const match = /^\/api\/engagement\/([\w-]+)\/(view|like|dislike|clear)?\/?$/.exec(path);
+  if (!match || !Object.hasOwn(published, match[1])) return reply({ error: 'Video not found.' }, 404);
+  const [, slug, action] = match;
+  if (request.method !== (action ? 'POST' : 'GET')) return reply({ error: 'Method not allowed.' }, 405);
+  if (action && request.headers.get('Origin') !== new URL(request.url).origin) return reply({ error: 'Invalid origin.' }, 403);
+
+  let visitor = /(?:^|;\s*)vt_visitor=([a-f\d-]{36})(?:;|$)/.exec(request.headers.get('Cookie') || '')?.[1];
+  if (!visitor) {
+    visitor = crypto.randomUUID();
+    headers.set('Set-Cookie', 'vt_visitor=' + visitor + '; Path=/api/engagement/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax');
+  }
+
+  if (action === 'view') {
+    const day = new Date().toISOString().slice(0, 10);
+    await db.prepare(`INSERT INTO video_visitors (slug, visitor, views, last_view_day) VALUES (?, ?, 1, ?)
+      ON CONFLICT(slug, visitor) DO UPDATE SET views = views + 1, last_view_day = excluded.last_view_day
+      WHERE last_view_day IS NULL OR last_view_day < excluded.last_view_day`).bind(slug, visitor, day).run();
+  } else if (action) {
+    const reaction = { like: 1, dislike: -1, clear: 0 }[action];
+    await db.prepare(`INSERT INTO video_visitors (slug, visitor, reaction) VALUES (?, ?, ?)
+      ON CONFLICT(slug, visitor) DO UPDATE SET reaction = excluded.reaction`).bind(slug, visitor, reaction).run();
+  }
+
+  const stats = await db.prepare(`SELECT COALESCE(SUM(views), 0) AS views,
+      COALESCE(SUM(reaction = 1), 0) AS likes, COALESCE(SUM(reaction = -1), 0) AS dislikes,
+      COALESCE(MAX(CASE WHEN visitor = ? THEN reaction END), 0) AS reaction
+      FROM video_visitors WHERE slug = ?`).bind(visitor, slug).first();
+  return reply({ ...stats, views: stats.views + published[slug] });
+}
+
+async function uploadPage(request, path, context) {
+  const cache = caches.default;
+  const key = new Request(new URL(path, request.url), { method: 'GET' });
+  const stored = await cache.match(key);
+  if (stored) return stored;
+  try {
+    const upstream = path === '/api/uploads/' ? '/public/uploads/'
+      : '/public/uploads/' + path.split('/')[2] + '/';
+    const source = await fetch(new URL(upstream, backend), { redirect: 'manual' });
+    if (!source.ok) return new Response('Video unavailable. Please retry.', {
+      status: source.status === 404 ? 404 : 503, headers: { 'Cache-Control': 'no-store' },
+    });
+    const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=30' });
+    const response = new Response(source.body, { status: 200, headers });
+    context.waitUntil(cache.put(key, response.clone()));
+    return response;
+  } catch {
+    return new Response('Video unavailable. Please retry.', { status: 503 });
+  }
+}
+
+function unavailable(status = 503) {
+  return new Response('Video playback is temporarily unavailable.', {
+    status,
+    headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
+
+export default {
+  async fetch(request, env, context) {
+    const path = new URL(request.url).pathname;
+    const uploadMatch = /^\/videos\/(telegram-[a-f0-9]{32})\/$/.exec(path);
+    if (path === '/api/uploads/' || uploadMatch) {
+      if (!['GET', 'HEAD'].includes(request.method)) return unavailable(405);
+      const page = await uploadPage(request, path, context);
+      return request.method === 'HEAD' ? new Response(null, page) : page;
+    }
+    if (path.startsWith('/api/engagement/')) {
+      try {
+        const known = { ...published };
+        const slug = /^\/api\/engagement\/(telegram-[a-f0-9]{32})\//.exec(path)?.[1];
+        if (slug) {
+          const page = await uploadPage(request, '/videos/' + slug + '/', context);
+          if (page.ok) known[slug] = 0;
+        }
+        return await engagement(request, env.ENGAGEMENT, path, known);
+      } catch {
+        return Response.json({ error: 'Counts are temporarily unavailable.' }, { status: 503 });
+      }
+    }
+    const match = /^\/videos\/([\w-]+)\/play\/$/.exec(path);
+    if (!match) return env.ASSETS.fetch(request);
+    if (!['GET', 'HEAD'].includes(request.method)) return unavailable(405);
+
+    const watch = new URL('/videos/' + match[1] + '/', backend);
+    try {
+      const page = await fetch(watch, { redirect: 'manual' });
+      if (!page.ok) return unavailable(page.status === 404 ? 404 : 503);
+
+      let source;
+      const rendered = new HTMLRewriter().on('video source[src]', {
+        element(element) {
+          source ??= element.getAttribute('src');
+        },
+      }).transform(page);
+      await rendered.text();
+      if (!source) return unavailable();
+
+      const media = new URL(source.replaceAll('&amp;', '&'), watch);
+      const neon = media.hostname.endsWith('.neon.tech') &&
+        media.searchParams.has('X-Amz-Signature');
+      const local = media.origin === watch.origin && media.pathname.startsWith('/media/');
+      if (media.protocol !== 'https:' || media.username || media.password || !(neon || local)) {
+        return unavailable();
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { Location: media.href, 'Cache-Control': 'no-store' },
+      });
+    } catch {
+      return unavailable();
+    }
+  },
+};

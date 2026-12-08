@@ -1,11 +1,13 @@
-<article class="card">
-  <a href="{{ video.get_absolute_url }}" aria-label="Watch {{ video.title }}">
+<article class="card"{% if edge_catalog %} data-slug="{{ video.slug }}" data-search="{{ video.title }} {{ video.description }} {{ video.edge_tags }}" data-category="{{ video.category.slug }}" data-language="{{ video.language }}" data-duration="{{ video.duration_seconds }}" data-rating="{{ video.editor_rating }}" data-views="{{ video.views }}" data-featured="{{ video.is_featured|yesno:'1,0' }}"{% endif %}>
+  <a href="{{ video.get_absolute_url }}" aria-label="Watch {{ video.title }}" class="video-card-link">
     <div class="thumb">
-      {% if video.thumbnail %}<img src="{{ video.thumbnail.url }}" alt="Thumbnail for {{ video.title }}" loading="lazy" decoding="async" width="640" height="360">{% else %}<span class="play" aria-hidden="true">▷</span><span class="placeholder-label">{{ video.category.name|default:'Video Tales' }}</span>{% endif %}
+      {% if edge_site and video.edge_thumbnail %}<img src="{{ video.edge_thumbnail }}" alt="Thumbnail for {{ video.title }}" decoding="async" width="640" height="360">{% elif not edge_site and video.thumbnail %}<img src="{{ video.thumbnail.url }}" alt="Thumbnail for {{ video.title }}" loading="lazy" decoding="async" width="640" height="360">{% else %}<span class="play" aria-hidden="true">▷</span><span class="placeholder-label">{{ video.category.name|default:'Video Tales' }}</span>{% endif %}
+      {% if edge_catalog and video.edge_preview %}<video class="card-preview-media" data-src="{{ video.edge_preview }}" muted playsinline preload="none" aria-hidden="true"></video>{% endif %}
       {% if video.quality %}<span class="quality">{{ video.quality }}</span>{% endif %}
       {% if video.is_featured %}<span class="featured">Featured</span>{% endif %}
       <span class="duration-badge">{{ video.duration|default:'—' }}</span>
     </div>
-    <div class="card-body"><h2>{{ video.title }}</h2><p class="card-category">{{ video.category.name|default:'Videos' }} · {{ video.language }}</p><div class="metadata"><time datetime="{{ video.created_at|date:'c' }}">{{ video.created_at|timesince }} ago</time><span title="Video page views">◉ {{ video.views }}</span></div></div>
+    <div class="card-body"><h2>{{ video.title }}</h2><p class="card-category">{{ video.category.name|default:'Videos' }} · {{ video.language }}</p><div class="metadata"><time datetime="{{ video.created_at|date:'c' }}">{{ video.created_at|timesince }} ago</time><span class="card-views">{{ video.views }} views</span></div></div>
   </a>
+  {% if edge_catalog and video.edge_preview %}<button type="button" class="card-preview-button" aria-label="Preview {{ video.title }}" aria-pressed="false" hidden><span aria-hidden="true">▶</span> Preview</button>{% endif %}
 </article>

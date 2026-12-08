@@ -3,6 +3,8 @@ import re
 from urllib.parse import urlsplit
 
 from django.core.management.base import BaseCommand, CommandError
+from django.core.files.storage import storages
+from botocore.exceptions import ClientError, BotoCoreError
 
 from videos.telegram import admin_id, bot_call, origin, token, webhook_secret
 
@@ -32,3 +34,27 @@ class Command(BaseCommand):
         except OSError:
             raise CommandError('Telegram setup failed. Check the token and network, then retry.') from None
         self.stdout.write(self.style.SUCCESS('Telegram upload webhook configured.'))
+        storage = storages['default']
+        if not hasattr(storage, 'bucket'):
+            return
+        try:
+            client = storage.bucket.meta.client
+            try:
+                rules = client.get_bucket_cors(Bucket=storage.bucket_name).get('CORSRules', [])
+            except ClientError as error:
+                if error.response['Error']['Code'] != 'NoSuchCORSConfiguration':
+                    raise
+                rules = []
+            covered = any(
+                ('*' in rule.get('AllowedOrigins', []) or origin() in rule.get('AllowedOrigins', []))
+                and 'PUT' in rule.get('AllowedMethods', [])
+                and any(header.lower() in ('*', 'content-type') for header in rule.get('AllowedHeaders', []))
+                for rule in rules
+            )
+            if not covered:
+                rules.append({'ID': 'video-tales-telegram-upload', 'AllowedOrigins': [origin()],
+                              'AllowedMethods': ['PUT'], 'AllowedHeaders': ['Content-Type'], 'MaxAgeSeconds': 900})
+                client.put_bucket_cors(Bucket=storage.bucket_name, CORSConfiguration={'CORSRules': rules})
+            self.stdout.write('Telegram browser upload CORS configured.')
+        except (ClientError, BotoCoreError):
+            self.stderr.write('Upload CORS could not be configured automatically; allow PUT and Content-Type from the Telegram site origin in storage settings.')

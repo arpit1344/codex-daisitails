@@ -1,0 +1,16 @@
+.site-ad {
+  margin: 2rem auto 0;
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+
+.site-ad-label {
+  margin: 0 0 .65rem;
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.site-ad iframe { display: block; max-width: 100%; border: 0; margin-inline: auto; }
+.site-ad iframe[hidden] { display: none; }
+.site-ad a { display: inline-block; margin-top: .65rem; color: var(--blue); text-decoration: underline; }
