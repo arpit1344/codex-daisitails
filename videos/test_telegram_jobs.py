@@ -57,8 +57,27 @@ class ForwardUploadTests(TestCase):
         return TelegramVideoJob.objects.create(update_id=123, owner_id='42', file_id='file-123',
             file_size=100, filename='clip.mp4', title='New clip', duration=1)
 
-    @patch('videos.telegram_jobs.bot_call')
-    def test_real_video_frame_is_generated_and_published_with_main_site_link(self, bot_call):
+    @patch('videos.telegram.bot_call')
+    def test_preview_command_requeues_one_published_video_without_reupload(self, bot_call):
+        video = Video.objects.create(title='Ready video', slug='telegram-' + 'c' * 32,
+                                     file='videos/ready.mp4', is_published=True)
+        from .telegram_jobs import enqueue_share
+        job = enqueue_share(video)
+        TelegramVideoJob.objects.filter(pk=job.pk).update(status='done', attempts=1)
+        for _ in range(2):
+            response = self.client.post('/telegram/webhook/', {'message': {
+                'from': {'id': 42}, 'chat': {'type': 'private'},
+                'text': '/preview https://video-tales.pages.dev' + video.get_absolute_url(),
+            }}, content_type='application/json', headers={'X-Telegram-Bot-Api-Secret-Token': 'test-secret'})
+            self.assertEqual(response.status_code, 200)
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'queued')
+        self.assertEqual(job.attempts, 0)
+        self.assertEqual(TelegramVideoJob.objects.count(), 1)
+
+    @patch('videos.telegram_jobs.urlopen')
+    def test_real_video_frame_is_generated_and_published_with_main_site_link(self, wire):
+        wire.return_value = io.BytesIO(b'{"ok":true,"result":{}}')
         fixture = Path(self.directory.name) / 'fixture.mp4'
         subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-loglevel', 'error',
             '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:d=1', '-c:v', 'libx264', '-pix_fmt',
@@ -73,11 +92,16 @@ class ForwardUploadTests(TestCase):
             with Image.open(thumbnail) as image:
                 self.assertEqual(image.format, 'WEBP')
                 self.assertGreater(image.width, 0)
-        self.assertIn('https://video-tales.pages.dev/videos/telegram-', bot_call.call_args.kwargs['text'])
+        self.assertTrue(job.video.preview)
+        request = wire.call_args.args[0]
+        self.assertTrue(request.full_url.endswith('/sendVideo'))
+        self.assertIn(b'https://video-tales.pages.dev/videos/telegram-', request.data)
+        self.assertIn(b'filename="preview.mp4"', request.data)
+        self.assertIn(b'Watch full video', request.data)
         self.assertFalse(process_next())
         self.assertEqual(Video.objects.count(), 1)
 
-    @patch('videos.telegram_jobs.bot_call', side_effect=OSError('Delivery failed'))
+    @patch('videos.telegram_jobs.send_preview', side_effect=OSError('Delivery failed'))
     def test_message_delivery_retry_reuses_published_video(self, bot_call):
         job = self.make_job()
         video = Video.objects.create(title='Existing result', slug='telegram-' + job.pk.hex,

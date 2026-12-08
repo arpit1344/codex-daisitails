@@ -127,4 +127,6 @@ class TelegramUploadTests(TestCase):
         self.assertEqual(self.client.get(video.get_absolute_url()).status_code, 200)
         self.assertEqual(publish.json()['link'], 'https://video-tales.pages.dev' + video.get_absolute_url())
         s3.copy_object.assert_called_once()
-        bot_call.assert_called_once()
+        bot_call.assert_not_called()
+        from .models import TelegramVideoJob
+        self.assertEqual(TelegramVideoJob.objects.get().video, video)

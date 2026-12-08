@@ -20,8 +20,10 @@ a title and video (MP4, WebM or OGV, up to 500 MB / 500,000,000 bytes). The brow
 previews a thumbnail from the video automatically. A custom thumbnail (up to
 5 MiB) is optional, and is also a fallback for unsupported browser codecs.
 The video uploads directly to private storage and is saved as a draft. Tap
-**Publish and send link** to publish and receive its thumbnail and main-site watch
-link in the same chat. Retry publishing if Telegram message delivery fails.
+**Publish and send link** to publish. A background job generates a muted,
+up-to-three-second H.264 MP4 preview and sends it with the main-site watch link
+in its caption and a Watch full video button. The caption survives ordinary
+Telegram forwarding to a group. The bot does not post to groups automatically.
 
 The bot sends the main `video-tales.pages.dev` watch link. The Cloudflare Worker
 serves new upload watch pages from Django with the existing main-domain ad
@@ -36,7 +38,11 @@ configured owner account. Add a caption to use its first line as the title.
 The webhook queues the file in PostgreSQL and immediately returns. The existing
 import worker downloads it from Telegram, extracts a video frame using bundled
 FFmpeg, stores the video and thumbnail in object storage, publishes the video,
-and sends the main-site watch link back to the owner. No Mini App is needed.
+and sends the same shareable MP4 preview and main-site watch link back to the
+owner. No Mini App is needed. Preview clips are retained in private object
+storage, so message delivery retries do not need to render them again.
+For an existing published video, send `/preview https://video-tales.pages.dev/videos/VIDEO-SLUG/`
+in the owner's bot chat to request its preview again without uploading the video.
 
 Telegram's hosted Bot API limits downloads to 20 MB; this flow conservatively
 accepts up to 20,000,000 bytes. Larger files receive a clear message offering

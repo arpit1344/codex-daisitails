@@ -5,7 +5,9 @@ import re
 import subprocess
 import tempfile
 import time
-from urllib.request import Request, build_opener
+import json
+from uuid import uuid4
+from urllib.request import Request, build_opener, urlopen
 
 import imageio_ffmpeg
 from django.core.files import File
@@ -18,6 +20,18 @@ from .telegram import EXTENSIONS, admin_id, bot_call, origin, token
 
 LIMIT = 20_000_000
 PUBLIC = 'https://video-tales.pages.dev'
+
+
+def enqueue_share(video, resend=False):
+    job, created = TelegramVideoJob.objects.get_or_create(video=video, defaults={
+        'update_id': -video.pk, 'owner_id': admin_id(), 'file_id': '',
+        'filename': Path(video.file.name).name, 'file_size': 0, 'title': video.title,
+        'duration': video.duration_seconds,
+    })
+    if resend and not created and job.status in ('done', 'failed'):
+        TelegramVideoJob.objects.filter(pk=job.pk).update(
+            status='queued', attempts=0, next_attempt=timezone.now(), owner_id=admin_id(), error='')
+    return job
 
 
 def enqueue(update, message, media):
@@ -91,6 +105,62 @@ def extract_thumbnail(source, target, duration):
         raise ValueError('Could not generate thumbnail')
 
 
+def extract_preview(source, target):
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-loglevel', 'error',
+        '-protocol_whitelist', 'file,pipe', '-i', str(source), '-t', '3',
+        '-map', '0:v:0', '-an', '-sn', '-dn', '-threads', '1',
+        '-vf', 'fps=15,scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '28',
+        '-maxrate', '700k', '-bufsize', '1M', '-movflags', '+faststart', '-y', str(target),
+    ], check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not target.is_file() or not 1 <= target.stat().st_size <= 8_000_000:
+        raise ValueError('Could not generate preview')
+
+
+def ensure_preview(video):
+    if video.preview:
+        return
+    with tempfile.TemporaryDirectory(prefix='video-preview-') as directory:
+        source = Path(directory) / ('source' + Path(video.file.name).suffix.lower())
+        clip = Path(directory) / 'preview.mp4'
+        size = 0
+        with video.file.open('rb') as remote, source.open('wb') as output:
+            while chunk := remote.read(256 * 1024):
+                size += len(chunk)
+                if size > 500_000_000:
+                    raise ValueError('Video exceeds upload limit')
+                output.write(chunk)
+        extract_preview(source, clip)
+        with clip.open('rb') as stream:
+            video.preview.save('preview.mp4', File(stream), save=False)
+        video.save(update_fields=['preview'])
+
+
+def send_preview(video, owner):
+    ensure_preview(video)
+    link = PUBLIC + video.get_absolute_url()
+    fields = {'chat_id': owner, 'caption': f'{video.title}\n\nWatch full video:\n{link}',
+              'supports_streaming': 'true', 'reply_markup': json.dumps({
+                  'inline_keyboard': [[{'text': 'Watch full video', 'url': link}]],
+              })}
+    boundary = 'VideoTales' + uuid4().hex
+    parts = []
+    for name, value in fields.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    with video.preview.open('rb') as stream:
+        clip = stream.read(8_000_001)
+    if len(clip) > 8_000_000:
+        raise ValueError('Preview is too large')
+    parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="video"; filename="preview.mp4"\r\nContent-Type: video/mp4\r\n\r\n'.encode(),
+                  clip, f'\r\n--{boundary}--\r\n'.encode()])
+    request = Request(f'https://api.telegram.org/bot{token()}/sendVideo', data=b''.join(parts),
+                      headers={'Content-Type': 'multipart/form-data; boundary=' + boundary})
+    with urlopen(request, timeout=90) as response:
+        if not json.load(response).get('ok'):
+            raise OSError('Telegram rejected video preview')
+
+
 def create_video(job):
     video = Video(title=job.title, slug='telegram-' + job.pk.hex, description=job.description)
     if job.duration:
@@ -100,8 +170,12 @@ def create_video(job):
         with tempfile.TemporaryDirectory(prefix='video-tales-') as directory:
             source = Path(directory) / ('video' + Path(job.filename).suffix.lower())
             cover = Path(directory) / 'thumbnail.jpg'
+            clip = Path(directory) / 'preview.mp4'
             download(job, source)
             extract_thumbnail(source, cover, job.duration)
+            extract_preview(source, clip)
+            with clip.open('rb') as stream:
+                video.preview.save('preview.mp4', File(stream), save=False)
             with source.open('rb') as stream:
                 video.file.save(source.name, File(stream), save=False)
             with cover.open('rb') as stream:
@@ -116,6 +190,8 @@ def create_video(job):
             video.file.delete(save=False)
         if video.thumbnail and video.thumbnail._committed:
             video.thumbnail.delete(save=False)
+        if video.preview and video.preview._committed:
+            video.preview.delete(save=False)
         raise
     return video
 
@@ -134,9 +210,7 @@ def process_next():
         return True
     try:
         video = job.video or create_video(job)
-        link = PUBLIC + video.get_absolute_url()
-        bot_call('sendMessage', chat_id=job.owner_id, text=f'{video.title}\n\n{link}',
-                 reply_markup={'inline_keyboard': [[{'text': 'Watch video', 'url': link}]]})
+        send_preview(video, job.owner_id)
         TelegramVideoJob.objects.filter(pk=job.pk).update(status='done', error='')
     except Exception:
         failed = job.attempts >= 3
@@ -145,8 +219,11 @@ def process_next():
             error='Video processing or delivery failed. Retry by sending the video again.')
         if failed:
             try:
+                text = ('Preview could not be sent. Full video: ' + PUBLIC + job.video.get_absolute_url()
+                        + '\nRetry with /preview ' + PUBLIC + job.video.get_absolute_url()) if job.video else (
+                            'I could not finish processing this video. Please send it again. Use MP4 (H.264) up to 20 MB.')
                 bot_call('sendMessage', chat_id=job.owner_id,
-                         text='I could not finish processing this video. Please send it again. Use MP4 (H.264) up to 20 MB.')
+                         text=text)
             except OSError:
                 pass
     return True

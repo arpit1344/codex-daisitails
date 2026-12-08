@@ -146,7 +146,7 @@ publish.addEventListener('click', async () => {
     const watch = document.querySelector('#watch');
     watch.href = result.link;
     watch.hidden = false;
-    status.textContent = 'Published. Check your bot chat for the thumbnail and link.';
+    status.textContent = 'Published. Preparing your video preview and link; they will arrive in your bot chat shortly.';
   } catch (error) {
     status.textContent = error.message;
     publish.disabled = false;

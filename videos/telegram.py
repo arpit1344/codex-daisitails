@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import time
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -91,6 +91,23 @@ def webhook(request):
         and str(message.get('from', {}).get('id')) == admin_id()
     ):
         try:
+            text = message.get('text', '')
+            if text.startswith('/preview '):
+                try:
+                    parsed = urlsplit(text.split(maxsplit=1)[1].strip())
+                except ValueError:
+                    parsed = urlsplit('')
+                slug = parsed.path.strip('/').split('/')
+                video = Video.objects.filter(slug=slug[1], is_published=True).first() if (
+                    parsed.scheme == 'https' and parsed.netloc == 'video-tales.pages.dev'
+                    and len(slug) == 2 and slug[0] == 'videos') else None
+                if video:
+                    from .telegram_jobs import enqueue_share
+                    enqueue_share(video, resend=True)
+                    bot_call('sendMessage', chat_id=admin_id(), text='Preparing a shareable video preview and link.')
+                else:
+                    bot_call('sendMessage', chat_id=admin_id(), text='Use /preview followed by a published Video Tales watch link.')
+                return JsonResponse({'ok': True})
             media = message.get('video') or message.get('document')
             if media:
                 from .telegram_jobs import enqueue
@@ -156,8 +173,8 @@ def upload_action(request):
             if not video.is_published:
                 Video.objects.filter(pk=video.pk).update(is_published=True)
             link = 'https://video-tales.pages.dev' + video.get_absolute_url()
-            bot_call('sendPhoto', chat_id=admin_id(), photo=video.thumbnail.url,
-                     caption=f"{video.title}\n{link}", reply_markup={'inline_keyboard': [[{'text': 'Watch video', 'url': link}]]})
+            from .telegram_jobs import enqueue_share
+            enqueue_share(video)
             return JsonResponse({'link': link})
     except (ValueError, signing.BadSignature):
         return JsonResponse({'error': 'Invalid or expired upload, or unsupported media.'}, status=400)

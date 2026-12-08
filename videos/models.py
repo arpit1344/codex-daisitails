@@ -41,6 +41,7 @@ class Video(models.Model):
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name='videos')
     file = models.FileField(upload_to='videos/%Y/%m/', validators=[FileExtensionValidator(['mp4', 'webm', 'ogv'])], help_text='Upload MP4, WebM or OGV. MP4 with H.264/AAC is recommended.')
     thumbnail = models.ImageField(upload_to='thumbnails/%Y/%m/', blank=True)
+    preview = models.FileField(upload_to='previews/%Y/%m/', blank=True)
     duration = models.CharField(max_length=12, blank=True, help_text='Display duration, e.g. 12:30')
     duration_seconds = models.PositiveIntegerField(default=0, help_text='Used for duration filters. It is filled automatically from the display duration.')
     language = models.CharField(max_length=20, choices=LANGUAGE_CHOICES, default='Hindi', db_index=True)
