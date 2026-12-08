@@ -35,6 +35,7 @@ test('new watch pages keep main-domain URLs, cache safely, and reject mutations'
   assert.equal(page.split('id="1137817"').length - 1, 1);
   assert.equal(page.split('id="1137815"').length - 1, 1);
   assert.equal(page.split('https://poweredby.jads.co/js/jads.js').length - 1, 1);
+  assert.equal(page.split('jp.php?c=4474z233t254u4r2p2f4y2c4a4').length - 1, 1);
   await Promise.all(pending);
   assert.equal((await worker.fetch(request, {}, context)).status, 200);
   assert.equal(calls, 1);

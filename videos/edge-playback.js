@@ -1,5 +1,9 @@
 const backend = __BACKEND_ORIGIN__;
 const published = __PUBLISHED_VIDEOS__;
+const juicyPopUnder = `<!-- JuicyAds v3.2P Start -->
+<script type="text/javascript">var juicy_tags = ['a', 'img'];</script>
+<script type="text/javascript" src="https://js.juicyads.com/jp.php?c=4474z233t254u4r2p2f4y2c4a4&u=https%3A%2F%2Fwww.juicyads.rocks"></script>
+<!-- JuicyAds v3.2P End -->`;
 function injectJuicyBanners(html) {
   const zones = [[1137816, 308, 286], [1137817, 300, 100], [1137815, 300, 100]];
   const missing = zones.filter(([id]) => !html.includes('id="' + id + '"'));
@@ -93,6 +97,9 @@ async function uploadPage(request, path, context) {
       html = html.replace('</body>', '<!-- Start JuicyAds Float Ad -->\n<script type="text/javascript" data-juicy-float="1137814">juicy_adzone = \'1137814\';</script>\n<script type="text/javascript" src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>\n<!-- End JuicyAds Float Ad -->\n</body>');
     }
     if (path !== '/api/uploads/') html = injectJuicyBanners(html);
+    if (path !== '/api/uploads/' && !html.includes('jp.php?c=4474z233t254u4r2p2f4y2c4a4')) {
+      html = html.replace('</body>', juicyPopUnder + '\n</body>');
+    }
     const response = new Response(html, { status: 200, headers });
     context.waitUntil(cache.put(key, response.clone()));
     return response;
