@@ -1,8 +1,10 @@
 from django.urls import path
 
 from . import dashboard, link_hub, public_uploads, telegram, views
+from . import forward_bot
 
 urlpatterns = [
+    path('telegram/forward/webhook/', forward_bot.webhook, name='forward_bot_webhook'),
     path('links/', link_hub.page, name='link_hub'),
     path('public/links/', link_hub.data, name='link_hub_data'),
     path('api/links/', link_hub.data, name='link_hub_data_local'),

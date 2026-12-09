@@ -97,6 +97,14 @@ def webhook(request):
         message = update.get('message', {})
     except (ValueError, AttributeError):
         return JsonResponse({}, status=400)
+    query = update.get('callback_query')
+    if query:
+        from .telegram_menu import handle_callback
+        try:
+            handle_callback(query)
+        except OSError:
+            return JsonResponse({}, status=502)
+        return JsonResponse({'ok': True})
     if (
         token() and origin() and message.get('chat', {}).get('type') == 'private'
         and str(message.get('from', {}).get('id')) == admin_id()
@@ -104,8 +112,13 @@ def webhook(request):
         try:
             command = (message.get('text') or '').strip()
             if command in ('/resetpassword', '/start reset_password'):
+                from .telegram_menu import clear
+                clear()
                 from .recovery import send_reset_link
                 send_reset_link()
+                return JsonResponse({'ok': True})
+            from .telegram_menu import handle_message
+            if handle_message(message, update.get('update_id')):
                 return JsonResponse({'ok': True})
             from .telegram_channels import handle
             if handle(message):
@@ -138,12 +151,8 @@ def webhook(request):
                 from .telegram_jobs import enqueue
                 enqueue(update, message, media)
                 return JsonResponse({'ok': True})
-            from .telegram_jobs import forward_limit
-            bot_call('sendMessage', chat_id=admin_id(),
-                     text=f'Send or forward multiple videos here (up to {forward_limit() // 1_000_000} MB each). They will be queued individually. Add a caption for the title, reply to each upload acknowledgement with a title, or use /title last Your title. Use /connect to connect a channel, /channel to check it, or /disconnect to stop channel posting. The upload page also supports multiple videos.',
-                     reply_markup={'inline_keyboard': [[{
-                         'text': 'Upload Video', 'web_app': {'url': origin() + '/telegram/upload/'},
-                     }]]})
+            from .telegram_menu import root
+            root()
         except OSError:
             return JsonResponse({}, status=502)
     return JsonResponse({'ok': True})

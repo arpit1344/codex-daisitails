@@ -37,10 +37,16 @@ class Command(BaseCommand):
             if current.get('url') not in ('', target):
                 raise CommandError('Bot already has another webhook. Remove it before configuring this host.')
             bot_call('setWebhook', url=target, secret_token=secret,
-                     allowed_updates=['message'], drop_pending_updates=False)
+                     allowed_updates=['message', 'callback_query'], drop_pending_updates=False)
         except OSError:
             raise CommandError('Telegram setup failed. Check the token and network, then retry.') from None
         self.stdout.write(self.style.SUCCESS('Telegram upload webhook configured.'))
+        try:
+            from videos.telegram_menu import configure_menu
+            configure_menu(call=bot_call)
+            self.stdout.write('Telegram owner menu configured.')
+        except OSError:
+            self.stderr.write('Native Telegram menu could not be registered. Send /menu to show the in-chat buttons.')
         storage = storages['default']
         if not hasattr(storage, 'bucket'):
             return

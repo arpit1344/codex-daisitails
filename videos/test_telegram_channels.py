@@ -10,6 +10,8 @@ from .telegram_jobs import enqueue_share, process_next
 
 class ChannelTests(TestCase):
     def setUp(self):
+        menu = patch('videos.telegram_menu.bot_call')
+        menu.start(); self.addCleanup(menu.stop)
         environment = patch.dict('os.environ', {'TELEGRAM_ADMIN_ID': '42', 'TELEGRAM_BOT_TOKEN': 'test-token',
             'TELEGRAM_SITE_ORIGIN': 'https://video.example', 'TELEGRAM_WEBHOOK_SECRET': 'secret'})
         environment.start()

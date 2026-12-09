@@ -44,7 +44,7 @@ class TelegramUploadTests(TestCase):
         bot_call.return_value = {'url': ''}
         call_command('configure_telegram', stdout=io.StringIO())
         bot_call.assert_any_call('setWebhook', url='https://video.example/telegram/webhook/',
-                                secret_token='test-secret', allowed_updates=['message'],
+                                secret_token='test-secret', allowed_updates=['message', 'callback_query'],
                                 drop_pending_updates=False)
 
     @patch('videos.management.commands.configure_telegram.bot_call', return_value={'url': ''})

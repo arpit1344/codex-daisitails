@@ -165,3 +165,37 @@ class HubProfile(models.Model):
     ads_enabled = models.BooleanField(default=True)
     pending_photo_link = models.ForeignKey(HubLink, null=True, blank=True, on_delete=models.SET_NULL)
     pending_profile_photo = models.BooleanField(default=False)
+
+
+class BotMenuState(models.Model):
+    owner_id = models.CharField(max_length=30, primary_key=True)
+    action = models.CharField(max_length=40)
+    data = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ForwardSchedule(models.Model):
+    owner_id = models.CharField(max_length=30, primary_key=True)
+    channel_id = models.CharField(max_length=40, blank=True)
+    channel_title = models.CharField(max_length=255, blank=True)
+    interval_minutes = models.PositiveIntegerField(default=60)
+    paused = models.BooleanField(default=True)
+    next_due = models.DateTimeField(default=timezone.now)
+    pending_action = models.CharField(max_length=30, blank=True)
+
+
+class ForwardPost(models.Model):
+    owner = models.ForeignKey(ForwardSchedule, on_delete=models.CASCADE)
+    source_message_id = models.BigIntegerField()
+    fingerprint = models.CharField(max_length=64)
+    summary = models.CharField(max_length=160)
+    status = models.CharField(max_length=16, default='queued', db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    destination_id = models.CharField(max_length=40, blank=True)
+    sent_message_id = models.BigIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['pk']
+        constraints = [models.UniqueConstraint(fields=['owner', 'source_message_id'], name='forward_source_once')]
