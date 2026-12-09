@@ -24,6 +24,7 @@ before(async () => {
   `);
   const migration = await readFile(new URL('../migrations/20261209000200_forward_cron.sql', import.meta.url), 'utf8');
   await db.exec(migration.replace(/^create extension.*;\s*$/gm, ''));
+  await db.exec(await readFile(new URL('../migrations/20261209000500_batch_http_timeout.sql', import.meta.url), 'utf8'));
 });
 after(async () => { await db?.close(); });
 
@@ -47,5 +48,5 @@ test('scheduler configuration validates origin, is privileged, updates existing 
   const request = (await db.query('select * from net.requests')).rows[0];
   assert.equal(request.url, 'https://kminbtmihrqwdnyievzp.supabase.co/functions/v1/forward-tick');
   assert.equal(request.headers['X-Forward-Cron-Secret'], 'b'.repeat(64));
-  assert.equal(request.timeout, 25000);
+  assert.equal(request.timeout, 125000);
 });

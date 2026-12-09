@@ -41,6 +41,10 @@ export function renderMenu(result) {
     case 'interval':
       text += 'Choose an interval or send a number of minutes (1–10080). The next slot resets when changed.';
       rows = [[button('30 minutes', 'minutes:30'), button('1 hour', 'minutes:60'), button('2 hours', 'minutes:120')]]; break;
+    case 'batch':
+      text += 'How many messages per scheduled batch? Choose below or send a number (1–20). Messages are paced briefly to respect Telegram limits. A running batch keeps its original size.';
+      rows = [[button('1 message', 'batchsize:1'), button('5 messages', 'batchsize:5')],
+        [button('10 messages', 'batchsize:10'), button('20 messages', 'batchsize:20')]]; break;
     case 'clear':
       text += 'Clear all pending posts? Sent history stays saved.';
       rows = [[button('Yes, clear pending', 'clear_yes'), button('Cancel', 'cancel')]]; break;
@@ -53,7 +57,7 @@ export function renderMenu(result) {
     case 'post': {
       const p = posts[0];
       text += p ? `#${p.id}: ${p.summary}\nStatus: ${p.status}` : 'Post no longer exists.';
-      if (p?.status === 'queued') rows = [[button('Remove', `remove:${p.id}`)]];
+      if (p && ['queued', 'reserved'].includes(p.status)) rows = [[button('Remove', `remove:${p.id}`)]];
       if (p && ['failed', 'uncertain'].includes(p.status)) {
         text += '\nCheck the channel before retrying: an uncertain post may already have arrived.';
         rows = [[button('Checked channel — retry', `retry:${p.id}`), button('Discard', `remove:${p.id}`)]];
@@ -62,11 +66,12 @@ export function renderMenu(result) {
     }
     default:
       text += `VideoForwarbot — Supabase\nChannel: ${s.channel_title || 'Not connected'}\n` +
-        `${s.paused ? 'PAUSED' : 'RUNNING'} | Every ${s.interval_minutes} minutes\n` +
+        `${s.paused ? 'PAUSED' : 'RUNNING'} | Every ${s.interval_minutes} minutes | Up to ${s.batch_size || 1} messages per batch\n` +
         `Pending: ${result.counts.queued} | Sent: ${result.counts.sent} | Needs review: ${result.counts.review}\n` +
         `Next slot: ${timeIST(s.next_due)}\nScheduler last checked: ${timeIST(s.last_tick)}\n\n` +
         'Forward link messages here. One message = one post; its photo/caption stays together. Album messages are separate posts. First post: one interval after Start.';
       rows = [[button('Connect channel', 'connect'), button('Change interval', 'interval')],
+        [button('Messages per batch', 'batch')],
         [button('Start / Resume', 'start'), button('Pause', 'pause')],
         [button('View queue', 'queue:0'), button('Failed / uncertain', 'review:0')],
         [button('Clear queue', 'clear'), button('Disconnect', 'disconnect')]];
@@ -78,16 +83,21 @@ export function renderMenu(result) {
 export function parseAction(raw) {
   const [action, value, extra] = raw.split(':');
   if (extra !== undefined) throw new Error('Invalid choice');
-  if (['minutes', 'queue', 'review', 'post', 'remove', 'retry'].includes(action)) {
+  if (['minutes', 'batchsize', 'queue', 'review', 'post', 'remove', 'retry'].includes(action)) {
     if (!/^\d{1,15}$/.test(value || '')) throw new Error('Choose a valid number.');
     if (action === 'minutes') {
       const minutes = Number(value);
       if (minutes < 1 || minutes > 10080) throw new Error('Use 1–10080 minutes.');
       return [action, { value: minutes }];
     }
+    if (action === 'batchsize') {
+      const size = Number(value);
+      if (size < 1 || size > 20) throw new Error('Use 1–20 messages per batch.');
+      return [action, { value: size }];
+    }
     return [action, ['queue', 'review'].includes(action) ? { page: Number(value) } : { id: value }];
   }
-  if (!['menu', 'cancel', 'connect', 'interval', 'start', 'pause', 'disconnect', 'clear', 'clear_yes'].includes(action)) {
+  if (!['menu', 'cancel', 'connect', 'interval', 'batch', 'start', 'pause', 'disconnect', 'clear', 'clear_yes'].includes(action)) {
     throw new Error('Open Menu and select a button.');
   }
   return [action, {}];
@@ -95,6 +105,8 @@ export function parseAction(raw) {
 
 export function createHandlers(env, dependencies = {}) {
   const fetcher = dependencies.fetch || fetch;
+  const sleep = dependencies.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const now = dependencies.now || Date.now;
   const owner = env.FORWARD_BOT_ADMIN_ID;
   const valid = /^\d+$/.test(owner || '') && env.FORWARD_BOT_TOKEN &&
     env.FORWARD_WEBHOOK_SECRET?.length >= 32 && env.FORWARD_CRON_SECRET?.length >= 32;
@@ -174,6 +186,7 @@ export function createHandlers(env, dependencies = {}) {
             if (member.status !== 'administrator' || !member.can_post_messages) throw new Error('Give this bot admin and Post Messages permission first.');
             action = 'setchannel'; data = { id: String(chat.id), title: chat.title || String(chat.id) };
           } else if (s.pending_action === 'interval') [action, data] = parseAction('minutes:' + text);
+          else if (s.pending_action === 'batch') [action, data] = parseAction('batchsize:' + text);
           else if (message.has_protected_content) throw new Error('Protected messages cannot be copied.');
           else {
             const links = extractLinks(message);
@@ -186,7 +199,7 @@ export function createHandlers(env, dependencies = {}) {
           // Only controlled input errors are shown; Telegram/network exceptions may contain secrets.
           action = 'notice';
           data = { text: error instanceof TelegramError ? 'Telegram could not verify the channel. Check its ID and bot permissions.' :
-            ['Invalid choice', 'Choose a valid number.', 'Use 1–10080 minutes.', 'Open Menu and select a button.',
+            ['Invalid choice', 'Choose a valid number.', 'Use 1–10080 minutes.', 'Use 1–20 messages per batch.', 'Open Menu and select a button.',
               'Forward a channel post or send its -100... ID.', 'Select a channel.',
               'Give this bot admin and Post Messages permission first.', 'Protected messages cannot be copied.'].includes(error.message)
               ? error.message : 'Could not verify this input. Use Menu and try again.' };
@@ -240,20 +253,36 @@ export function createHandlers(env, dependencies = {}) {
       if (request.method !== 'POST') return response(405);
       if (!valid) return response(503);
       if (!await matches(request.headers.get('X-Forward-Cron-Secret'), env.FORWARD_CRON_SECRET)) return response(403);
+      let batch;
+      const started = now();
       try {
-        const post = await rpc('fb_claim', { p_owner: owner });
-        if (!post) return response();
-        let status = 'uncertain', message = null;
-        try {
-          const result = await telegram('copyMessage', { chat_id: post.destination_id,
-            from_chat_id: post.owner_id, message_id: post.source_message_id });
-          if (Number.isSafeInteger(result?.message_id)) { status = 'sent'; message = result.message_id; }
-        } catch (error) {
-          if (error instanceof TelegramError && error.code >= 400 && error.code < 500) status = 'failed';
+        batch = await rpc('fb_claim_batch', { p_owner: owner });
+        if (!batch) return response();
+        for (let index = 0; index < batch.posts.length; index++) {
+          if (index) await sleep(1100);
+          if (now() - started > 75000) break; // Leave enough time to persist/release before runtime timeout.
+          const post = batch.posts[index];
+          const begun = await rpc('fb_begin_post', { p_owner: owner, p_id: post.id, p_claim: batch.claim_token });
+          if (!begun) break; // Pause, disconnect, removal or expired lease: no further sends.
+          let status = 'uncertain', message = null;
+          try {
+            const result = await telegram('copyMessage', { chat_id: post.destination_id,
+              from_chat_id: post.owner_id, message_id: post.source_message_id });
+            if (Number.isSafeInteger(result?.message_id)) { status = 'sent'; message = result.message_id; }
+          } catch (error) {
+            if (error instanceof TelegramError && error.code >= 400 && error.code < 500) status = 'failed';
+          }
+          await rpc('fb_finish', { p_owner: owner, p_id: post.id, p_claim: batch.claim_token, p_status: status, p_message: message });
+          if (status !== 'sent') break; // Do not flood Telegram after a rejection, rate limit or uncertain response.
         }
-        await rpc('fb_finish', { p_owner: owner, p_id: post.id, p_claim: post.claim_token, p_status: status, p_message: message });
         return response();
       } catch { return response(503); }
+      finally {
+        if (batch?.claim_token) {
+          try { await rpc('fb_release_batch', { p_owner: owner, p_claim: batch.claim_token }); }
+          catch { /* Unattempted reservations are recovered after lease expiry by the next tick. */ }
+        }
+      }
     },
   };
 }

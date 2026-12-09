@@ -83,8 +83,8 @@ for (const [label, error, expected] of [
 ]) test(`delivery ${label} is persisted without automatic duplicates`, async () => {
   let finished;
   const handler = createHandlers(env, { rpc: async (name, data) => {
-    if (name === 'fb_claim') return { id: '1', claim_token: 'claim', source_message_id: '10', destination_id: '-100123', owner_id: '42' };
-    finished = data; return true;
+    if (name === 'fb_claim_batch') return { claim_token: 'claim', posts: [{ id: '1', source_message_id: '10', destination_id: '-100123', owner_id: '42' }] };
+    if (name === 'fb_finish') finished = data; return true;
   }, telegram: async (method, data) => {
     assert.equal(method, 'copyMessage'); assert.equal(data.from_chat_id, '42');
     if (error) throw error; return { message_id: 99 };
@@ -97,7 +97,8 @@ for (const [label, error, expected] of [
 test('unknown delivery acknowledgement becomes uncertain, not sent', async () => {
   let finished;
   const handler = createHandlers(env, { rpc: async (name, data) => {
-    if (name === 'fb_claim') return { id: '1' }; finished = data; return true;
+    if (name === 'fb_claim_batch') return { claim_token: 'claim', posts: [{ id: '1' }] };
+    if (name === 'fb_finish') finished = data; return true;
   }, telegram: async () => ({}) });
   await handler.tick(tick(env.FORWARD_CRON_SECRET)); assert.equal(finished.p_status, 'uncertain');
 });
@@ -148,4 +149,52 @@ test('setup rejects bot ID used in place of personal owner ID', async () => {
   const response = await handler.configure(tick(env.FORWARD_CRON_SECRET));
   assert.equal(response.status, 409);
   assert.equal((await response.json()).reason, 'owner_id_is_bot_id');
+});
+
+test('batch controls accept presets and custom size and show current size', () => {
+  assert.deepEqual(parseAction('batchsize:10'), ['batchsize', { value: 10 }]);
+  assert.throws(() => parseAction('batchsize:21')); assert.throws(() => parseAction('batchsize:0'));
+  const state = snapshot(); state.setting.batch_size = 20;
+  assert.match(renderMenu(state).text, /Up to 20 messages per batch/);
+  state.view = 'batch';
+  assert.ok(renderMenu(state).reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'sf:batchsize:20'));
+});
+
+test('twenty-message batch is sequential, paced and released once', async () => {
+  const sent = [], pauses = [], calls = [];
+  const handler = createHandlers(env, { sleep: async ms => pauses.push(ms), rpc: async (name, data) => {
+    calls.push(name);
+    if (name === 'fb_claim_batch') return { claim_token: 'batch', posts: Array.from({ length: 20 }, (_, n) => ({
+      id: String(n + 1), source_message_id: String(n + 100), owner_id: '42', destination_id: '-100123' })) };
+    return true;
+  }, telegram: async (method, data) => { sent.push(data.message_id); return { message_id: sent.length }; } });
+  assert.equal((await handler.tick(tick(env.FORWARD_CRON_SECRET))).status, 200);
+  assert.equal(sent.length, 20); assert.equal(pauses.length, 19); assert.ok(pauses.every(ms => ms >= 1000));
+  assert.deepEqual(sent.slice(0, 3), ['100', '101', '102']);
+  assert.equal(calls.filter(n => n === 'fb_finish').length, 20);
+  assert.equal(calls.at(-1), 'fb_release_batch');
+});
+
+test('pause and rate limit stop the batch while releasing unattempted reservations', async () => {
+  for (const mode of ['pause', 'rate']) {
+    let sends = 0, releases = 0, begins = 0;
+    const handler = createHandlers(env, { sleep: async () => {}, rpc: async name => {
+      if (name === 'fb_claim_batch') return { claim_token: 'batch', posts: [{ id: '1' }, { id: '2' }, { id: '3' }] };
+      if (name === 'fb_begin_post') return mode === 'pause' ? ++begins <= 1 : true;
+      if (name === 'fb_release_batch') releases++;
+      return true;
+    }, telegram: async () => { sends++; if (mode === 'rate') throw new TelegramError(429); return { message_id: 5 }; } });
+    await handler.tick(tick(env.FORWARD_CRON_SECRET));
+    assert.equal(sends, 1); assert.equal(releases, 1);
+  }
+});
+
+test('batch input wizard saves a custom number', async () => {
+  let control;
+  const handler = createHandlers(env, { rpc: async (name, data) => {
+    if (name === 'fb_context') { const s = snapshot(); s.setting.pending_action = 'batch'; return { snapshot: s }; }
+    control = data; return snapshot();
+  }, telegram: async () => ({}) });
+  await handler.webhook(request(message('10')));
+  assert.equal(control.p_action, 'batchsize'); assert.equal(control.p_data.value, 10);
 });

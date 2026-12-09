@@ -11,7 +11,7 @@ The queue lives in Supabase PostgreSQL. `forward-webhook` receives owner-only Te
 
 Free Supabase projects may pause for low activity. Do not promise uninterrupted production scheduling on Free. A paid project avoids the inactivity auto-pause; deployment, provider outages, revoked channel permissions and Telegram errors can still interrupt delivery. Upgrading is a user billing choice: these scripts never buy/upgrade a plan.
 
-Posting accuracy is approximately one minute, plus execution/network delays. On recovery, one post is sent, then normal spacing resumes; no burst of missed slots. The bot menu displays the scheduler's last check in IST. If that time stops advancing for several minutes, inspect Cron and Edge Function logs.
+Posting accuracy is approximately one minute, plus execution/network delays. On recovery, one configured batch is sent, then normal spacing resumes; no burst of missed slots. The bot menu displays the scheduler's last check in IST. If that time stops advancing for several minutes, inspect Cron and Edge Function logs.
 
 ## 1. Log in and apply migrations
 
@@ -66,10 +66,12 @@ If installation is interrupted, re-run it. This rotates function secrets and upd
 2. Add the bot as channel admin with Post Messages enabled.
 3. Tap **Connect channel**, then forward a channel post or send the private channel's `-100...` ID. A private invite link is not a channel ID.
 4. Forward link messages. One message is one scheduled post; photos and captions stay together. Album members are separate posts; members without URLs are not queued. Identical URL sets already queued/sent are skipped.
-5. Set interval and tap **Start / Resume**. The first post is one full interval later. Default: one hour. Custom interval: 1–10080 minutes.
+5. Set **Change interval**, then **Messages per batch**, then **Start / Resume**. Example: interval 60 minutes + batch size 10 sends up to ten messages each hour. Choose 1, 5, 10, 20 or send a custom number from 1–20. The first batch is one full interval after Start. Defaults: one hour and one message per batch. Existing settings keep their current interval; batch size starts at one.
 6. Check **Scheduler last checked**, pending count and sent count. Pause/remove/review/clear/disconnect are menu buttons. Bulk input acknowledges item 1 and every 10 pending posts rather than sending 200 replies.
 
 Original source messages must remain accessible to the bot until copied. Protected messages cannot be copied. A Telegram timeout or crashed delivery is marked **uncertain** to avoid automatic duplicate sends; check the destination, then retry/discard via **Failed / uncertain**. Explicit Telegram client rejections, including rate limits, become failed for review. Pause/disconnect stops new claims; a send already in flight may finish.
+
+Batch messages are sequential, with at least 1.1 seconds of additional spacing between requests. They arrive as separate channel posts, not a combined message or album. A short queue sends the available posts without waiting for a full batch. Changing batch size affects the next batch and does not alter interval or resume a paused bot. Pause/disconnect and clear are rechecked between sends; unsent reservations return to the queue. A rate-limit/error stops the current batch, and unattempted messages remain queued for a later slot. A bounded execution budget may also stop a slow batch early without losing its unsent messages. Crashed reservations are recovered after the two-minute lease; attempted but unacknowledged posts still require review. The minute Cron HTTP timeout is 125 seconds to allow paced batches to finish.
 
 ## Checks and troubleshooting
 
