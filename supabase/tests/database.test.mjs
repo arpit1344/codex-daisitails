@@ -9,6 +9,7 @@ before(async () => {
   db = new PGlite();
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
   await db.exec(await readFile(new URL('../migrations/20261209000100_forward_bot.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../migrations/20261209000300_align_delivery_slots.sql', import.meta.url), 'utf8'));
 });
 after(async () => { await db?.close(); });
 beforeEach(async () => { await db.exec('truncate public.fb_settings, public.fb_posts, public.fb_updates restart identity cascade;'); });
@@ -60,6 +61,17 @@ test('pause stops claims; scheduler heartbeat remains visible even while paused'
   await enqueue(1);
   assert.equal(await rpc('fb_claim', ['42']), null);
   const state = await control('menu'); assert.ok(state.setting.last_tick);
+});
+
+test('subsequent slots are minute-aligned despite tick milliseconds; first slot is preserved', async () => {
+  await enqueue(1); await enqueue(2);
+  await control('connect'); await control('setchannel', { id: '-100123', title: 'Private' }); await control('start');
+  assert.equal(await rpc('fb_claim', ['42']), null); // Never send before the first full interval.
+  await db.exec("update public.fb_settings set next_due=now()-interval '1 minute';");
+  assert.ok(await rpc('fb_claim', ['42']));
+  const due = (await db.query("select next_due=date_trunc('minute',next_due) as aligned, next_due>now() as future from public.fb_settings")).rows[0];
+  assert.equal(due.aligned, true); assert.equal(due.future, true);
+  assert.equal(await rpc('fb_claim', ['42']), null); // Never claim two in the same slot.
 });
 
 test('claim ownership and token guard delivery; crashed claim becomes uncertain', async () => {
