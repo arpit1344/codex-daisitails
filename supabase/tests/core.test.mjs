@@ -111,3 +111,41 @@ test('menu includes scheduler health, IST times and scoped controls', () => {
   assert.throws(() => parseAction('arbitrary'));
   assert.deepEqual(parseAction('queue:2'), ['queue', { page: 2 }]);
 });
+
+test('private chat not started does not undo configured webhook; native menu waits for /start', async () => {
+  const target = 'https://example.supabase.co/functions/v1/forward-webhook';
+  const calls = [];
+  const handler = createHandlers({ ...env, SUPABASE_URL: 'https://example.supabase.co' }, {
+    telegram: async (method, data) => {
+      calls.push([method, data]);
+      if (method === 'getMe') return { username: 'VideoForwarbot' };
+      if (method === 'getWebhookInfo') return { url: target };
+      if (method === 'setMyCommands') throw new TelegramError(400);
+      return true;
+    },
+  });
+  assert.equal((await handler.configure(tick('wrong'))).status, 403);
+  assert.equal(calls.length, 0);
+  const result = await (await handler.configure(tick(env.FORWARD_CRON_SECRET))).json();
+  assert.equal(result.ok, true); assert.equal(result.menu_pending, true);
+  assert.ok(calls.some(([method]) => method === 'setWebhook'));
+  assert.ok(!JSON.stringify(result).includes(env.FORWARD_BOT_TOKEN));
+});
+
+test('setup preserves another webhook and returns only safe error stage/code', async () => {
+  const handler = createHandlers(env, { telegram: async method => {
+    if (method === 'getMe') return { username: 'VideoForwarbot' };
+    return { url: 'https://other.example/' };
+  } });
+  assert.equal((await handler.configure(tick(env.FORWARD_CRON_SECRET))).status, 409);
+  const bad = createHandlers(env, { telegram: async () => { throw new TelegramError(401); } });
+  const result = await (await bad.configure(tick(env.FORWARD_CRON_SECRET))).json();
+  assert.equal(result.step, 'getMe'); assert.equal(result.telegram_code, 401);
+});
+
+test('setup rejects bot ID used in place of personal owner ID', async () => {
+  const handler = createHandlers(env, { telegram: async () => ({ username: 'VideoForwarbot', id: 42 }) });
+  const response = await handler.configure(tick(env.FORWARD_CRON_SECRET));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).reason, 'owner_id_is_bot_id');
+});

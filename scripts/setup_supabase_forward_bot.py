@@ -48,6 +48,8 @@ def main():
     me = telegram(token, 'getMe')
     if me.get('username', '').lower() != 'videoforwarbot':
         raise RuntimeError('This token is not for @VideoForwarbot. Upload bot token must remain unchanged.')
+    if str(me.get('id')) == owner:
+        raise RuntimeError('Owner ID is the bot ID. Enter your personal Telegram user ID, not the token prefix or bot ID.')
     current = telegram(token, 'getWebhookInfo').get('url', '')
     render_url = 'https://video-tales.onrender.com/telegram/forward/webhook/'
     if current not in ('', target) and not (args.move_from_render and current == render_url):
@@ -90,8 +92,13 @@ def main():
     commands = [{'command': c, 'description': label} for c, label in [
         ('menu', 'Open scheduling controls'), ('start', 'Open menu'), ('queue', 'View pending posts'),
         ('pause', 'Pause posting'), ('resume', 'Resume posting'), ('cancel', 'Cancel input')]]
-    telegram(token, 'setMyCommands', commands=commands, scope={'type': 'chat', 'chat_id': int(owner)})
-    telegram(token, 'setChatMenuButton', chat_id=int(owner), menu_button={'type': 'commands'})
+    try:
+        telegram(token, 'setMyCommands', commands=commands, scope={'type': 'chat', 'chat_id': int(owner)})
+        telegram(token, 'setChatMenuButton', chat_id=int(owner), menu_button={'type': 'commands'})
+    except HTTPError as error:
+        if error.code != 400:
+            raise RuntimeError(f'Telegram native menu setup failed (HTTP {error.code}). Webhook may already be configured.') from None
+        print('Webhook configured. Open @VideoForwarbot privately and press Start; its menu will register after your first message.')
     if telegram(token, 'getWebhookInfo').get('url') != target:
         raise RuntimeError('Webhook verification failed. Re-run setup.')
     print('Supabase webhook, scheduler and owner menu configured. Open @VideoForwarbot and send /start.')

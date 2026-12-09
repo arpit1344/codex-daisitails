@@ -125,6 +125,13 @@ export function createHandlers(env, dependencies = {}) {
   const response = (status = 200) => new Response(JSON.stringify({ ok: status === 200 }), {
     status, headers: { 'Content-Type': 'application/json' },
   });
+  const commands = [['menu', 'Open scheduling controls'], ['start', 'Open menu'], ['queue', 'View pending posts'],
+    ['pause', 'Pause posting'], ['resume', 'Resume posting'], ['cancel', 'Cancel input']]
+    .map(([command, description]) => ({ command, description }));
+  const registerMenu = async () => {
+    await telegram('setMyCommands', { commands, scope: { type: 'chat', chat_id: Number(owner) } });
+    await telegram('setChatMenuButton', { chat_id: Number(owner), menu_button: { type: 'commands' } });
+  };
 
   return {
     async webhook(request) {
@@ -185,9 +192,48 @@ export function createHandlers(env, dependencies = {}) {
               ? error.message : 'Could not verify this input. Use Menu and try again.' };
         }
         const result = await rpc('fb_control', { p_owner: owner, p_update: update.update_id, p_action: action, p_data: data });
+        if (!q && ['/start', '/menu'].includes((message.text || '').trim())) {
+          try { await registerMenu(); } catch { /* Native menu can be retried; inline controls still work. */ }
+        }
         try { await reply(result); } catch { /* Input is durable; a failed reply must not repeat mutations. */ }
         return response();
       } catch { return response(503); }
+    },
+
+    async configure(request) {
+      if (request.method !== 'POST') return response(405);
+      if (!valid) return response(503);
+      if (!await matches(request.headers.get('X-Forward-Cron-Secret'), env.FORWARD_CRON_SECRET)) return response(403);
+      let step = 'getMe';
+      const json = (data, status = 200) => new Response(JSON.stringify(data), { status,
+        headers: { 'Content-Type': 'application/json' } });
+      try {
+        const me = await telegram('getMe', {});
+        if (me.username?.toLowerCase() !== 'videoforwarbot') return json({ ok: false, step, reason: 'wrong_bot' }, 409);
+        if (String(me.id) === owner) return json({ ok: false, step: 'ownerId', reason: 'owner_id_is_bot_id' }, 409);
+        step = 'getWebhookInfo';
+        const current = await telegram('getWebhookInfo', {});
+        const target = env.SUPABASE_URL + '/functions/v1/forward-webhook';
+        if (current.url && current.url !== target) return json({ ok: false, step, reason: 'another_webhook_registered' }, 409);
+        step = 'setWebhook';
+        await telegram('setWebhook', { url: target, secret_token: env.FORWARD_WEBHOOK_SECRET,
+          allowed_updates: ['message', 'callback_query'], max_connections: 1, drop_pending_updates: false });
+        step = 'nativeMenu';
+        let menuPending = false;
+        try { await registerMenu(); }
+        catch (error) {
+          if (error instanceof TelegramError && error.code === 400) menuPending = true;
+          else throw error;
+        }
+        step = 'verifyWebhook';
+        const verified = await telegram('getWebhookInfo', {});
+        return json({ ok: verified.url === target, step, menu_pending: menuPending,
+          pending_updates: verified.pending_update_count || 0,
+          instruction: 'Open @VideoForwarbot and send /start. Native menu registers after the first owner message.' });
+      } catch (error) {
+        return json({ ok: false, step, telegram_code: error instanceof TelegramError ? error.code : null,
+          reason: 'request_failed' }, 502);
+      }
     },
 
     async tick(request) {

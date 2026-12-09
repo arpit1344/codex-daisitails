@@ -3,13 +3,14 @@ import io
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from scripts import setup_supabase_forward_bot as setup
 
 
 class InstallerTests(unittest.TestCase):
-    def run_installer(self, fail=False):
+    def run_installer(self, fail=False, menu_missing=False):
         ref = 'kminbtmihrqwdnyievzp'
         target = f'https://{ref}.supabase.co/functions/v1/forward-webhook'
         paths, commands = [], []
@@ -26,6 +27,8 @@ class InstallerTests(unittest.TestCase):
             return SimpleNamespace(returncode=1 if fail else 0)
 
         def telegram(token, method, **data):
+            if menu_missing and method == 'setMyCommands':
+                raise HTTPError('https://api.telegram.org/bot999:private_test_token/setMyCommands', 400, 'Bad Request', {}, None)
             if method == 'getMe': return {'username': 'VideoForwarbot'}
             if method == 'getWebhookInfo':
                 return {'url': target}
@@ -57,6 +60,9 @@ class InstallerTests(unittest.TestCase):
     def test_secret_temp_file_removed_on_cli_failure(self):
         commands = self.run_installer(fail=True)
         self.assertEqual(len(commands), 1)
+
+    def test_menu_chat_not_started_is_nonfatal_and_does_not_leak_token(self):
+        self.assertEqual(len(self.run_installer(menu_missing=True)), 2)
 
 
 if __name__ == '__main__':

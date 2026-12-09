@@ -78,6 +78,8 @@ Original source messages must remain accessible to the bot until copied. Protect
 - HTTP 403 on tick: Vault Cron secret and `FORWARD_CRON_SECRET` differ; re-run installer.
 - No Cron HTTP requests: verify Vault contains `forward_bot_project_url` and `forward_bot_cron_secret`; the job deliberately does nothing before configuration.
 - Native menu absent: send `/start`. Old Render menu messages are deliberately ignored; new callbacks use a separate prefix to prevent an old Remove button targeting a different new queue item.
+- Telegram HTTP 400 while registering a chat-scoped menu before the owner's first private message is nonfatal. Setup keeps the webhook; `/start` or `/menu` retries native command registration while displaying working inline controls. The owner ID must be your personal user ID, not the bot ID/token prefix.
+- `forward-tick/setup` is a maintenance endpoint protected by the same private Cron credential. It rechecks bot identity, preserves unrelated webhooks, configures only the fixed project webhook, and reports a safe stage/code without credentials. This allows an administrator to finish a partial setup using the Vault credential without re-entering the bot token.
 - Function returns 503: check the four secrets and database migrations. The bot is not considered live until a real owner message and timed channel post have been tested.
 
 ## Local validation
