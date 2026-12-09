@@ -9,6 +9,9 @@ class Command(BaseCommand):
     help = 'Register the independent forwarding bot using private environment settings.'
 
     def handle(self, *args, **options):
+        if os.environ.get('FORWARD_BOT_HOST') == 'supabase':
+            self.stdout.write('Forward bot managed by Supabase; Render webhook setup skipped.')
+            return
         if not bot.token():
             self.stdout.write('Forward bot skipped: FORWARD_BOT_TOKEN is not configured.')
             return

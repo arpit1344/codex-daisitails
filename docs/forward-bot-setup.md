@@ -1,5 +1,7 @@
 # VideoForwarbot setup
 
+For the selected Supabase hosting plan, follow [Supabase deployment](supabase-forward-bot.md). The Render-only instructions below are the previous alternative. Set `FORWARD_BOT_HOST=supabase` on Render before moving its webhook.
+
 The separate @VideoForwarbot accepts owner-only private link messages and schedules copies to one connected channel. It does not download Diskwala files, scrape sites, or log in as your personal Telegram account.
 
 ## Deploy and connect

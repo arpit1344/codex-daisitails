@@ -1,0 +1,7 @@
+project_id = "video-tales-forward-bot"
+
+[functions.forward-webhook]
+verify_jwt = false
+
+[functions.forward-tick]
+verify_jwt = false

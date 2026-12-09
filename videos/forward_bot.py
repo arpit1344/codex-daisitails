@@ -157,6 +157,8 @@ def urls(message):
 @csrf_exempt
 @require_POST
 def webhook(request):
+    if os.environ.get('FORWARD_BOT_HOST') == 'supabase':
+        return JsonResponse({}, status=410)
     supplied = request.headers.get('X-Telegram-Bot-Api-Secret-Token', '')
     if not token() or not owner_id().isdigit() or not hmac.compare_digest(secret(), supplied):
         return JsonResponse({}, status=403)
@@ -219,6 +221,7 @@ def action_is_integer_error(error):
 
 
 def process_next():
+    if os.environ.get('FORWARD_BOT_HOST') == 'supabase': return False
     if not token() or not owner_id().isdigit(): return False
     now = timezone.now()
     # A crash after Telegram accepts a copy must not automatically send a duplicate.

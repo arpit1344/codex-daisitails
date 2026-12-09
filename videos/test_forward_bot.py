@@ -133,3 +133,12 @@ class ForwardBotTests(TestCase):
         methods = [c.args[0] for c in self.api.call_args_list]
         self.assertEqual(methods, ['getMe', 'getWebhookInfo', 'setWebhook', 'setMyCommands', 'setChatMenuButton'])
         self.assertEqual(self.api.call_args_list[2].kwargs['url'], 'https://video.example/telegram/forward/webhook/')
+
+    @patch.dict('os.environ', {'FORWARD_BOT_HOST': 'supabase'})
+    def test_supabase_handoff_disables_render_setup_delivery_and_webhook(self):
+        setting = self.setting(paused=False)
+        self.post(setting)
+        call_command('configure_forward_bot', stdout=io.StringIO())
+        self.assertFalse(bot.process_next())
+        self.assertEqual(self.send('https://example.com/').status_code, 410)
+        self.api.assert_not_called()

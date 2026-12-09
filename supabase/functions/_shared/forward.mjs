@@ -1,0 +1,213 @@
+// Portable core: Deno Edge Functions in production, Node tests locally.
+export class TelegramError extends Error {
+  constructor(code) { super('Telegram rejected the request'); this.code = code; }
+}
+
+export function extractLinks(message) {
+  const text = message.text || message.caption || '';
+  const links = text.match(/https?:\/\/[^\s<>]+/g) || [];
+  for (const entity of [...(message.entities || []), ...(message.caption_entities || [])]) {
+    if (entity.type === 'text_link' && /^https?:\/\//i.test(entity.url || '')) links.push(entity.url);
+  }
+  return [...new Set(links.map(link => link.replace(/[.,;!]+$/, '')))].sort();
+}
+
+async function digest(value) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function matches(value, expected) {
+  if (!value || !expected) return false;
+  const a = await digest(value), b = await digest(expected);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const button = (text, action) => ({ text, callback_data: `sf:${action}` });
+const timeIST = value => value ? new Intl.DateTimeFormat('en-IN', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+}).format(new Date(value)) + ' IST' : 'No tick yet';
+
+export function renderMenu(result) {
+  const s = result.setting, posts = result.posts || [], page = result.page || 0;
+  let text = result.notice ? result.notice + '\n\n' : '';
+  let rows = [];
+  switch (result.view) {
+    case 'connect':
+      text += 'Add @VideoForwarbot as channel admin with Post Messages permission. Forward one channel post here, or send its -100... ID / public @username. Invite links cannot identify a private channel.';
+      rows = [[button('Cancel', 'cancel')]]; break;
+    case 'interval':
+      text += 'Choose an interval or send a number of minutes (1–10080). The next slot resets when changed.';
+      rows = [[button('30 minutes', 'minutes:30'), button('1 hour', 'minutes:60'), button('2 hours', 'minutes:120')]]; break;
+    case 'clear':
+      text += 'Clear all pending posts? Sent history stays saved.';
+      rows = [[button('Yes, clear pending', 'clear_yes'), button('Cancel', 'cancel')]]; break;
+    case 'queue': case 'review':
+      text += posts.length ? 'Select a post to remove or review.' : 'No posts here.';
+      rows = posts.slice(0, 10).map(p => [button(`#${p.id} ${p.summary.slice(0, 30)}`, `post:${p.id}`)]);
+      if (page) rows.push([button('Previous', `${result.view}:${page - 1}`)]);
+      if (posts.length > 10) rows.push([button('Next', `${result.view}:${page + 1}`)]);
+      break;
+    case 'post': {
+      const p = posts[0];
+      text += p ? `#${p.id}: ${p.summary}\nStatus: ${p.status}` : 'Post no longer exists.';
+      if (p?.status === 'queued') rows = [[button('Remove', `remove:${p.id}`)]];
+      if (p && ['failed', 'uncertain'].includes(p.status)) {
+        text += '\nCheck the channel before retrying: an uncertain post may already have arrived.';
+        rows = [[button('Checked channel — retry', `retry:${p.id}`), button('Discard', `remove:${p.id}`)]];
+      }
+      break;
+    }
+    default:
+      text += `VideoForwarbot — Supabase\nChannel: ${s.channel_title || 'Not connected'}\n` +
+        `${s.paused ? 'PAUSED' : 'RUNNING'} | Every ${s.interval_minutes} minutes\n` +
+        `Pending: ${result.counts.queued} | Sent: ${result.counts.sent} | Needs review: ${result.counts.review}\n` +
+        `Next slot: ${timeIST(s.next_due)}\nScheduler last checked: ${timeIST(s.last_tick)}\n\n` +
+        'Forward link messages here. One message = one post; its photo/caption stays together. Album messages are separate posts. First post: one interval after Start.';
+      rows = [[button('Connect channel', 'connect'), button('Change interval', 'interval')],
+        [button('Start / Resume', 'start'), button('Pause', 'pause')],
+        [button('View queue', 'queue:0'), button('Failed / uncertain', 'review:0')],
+        [button('Clear queue', 'clear'), button('Disconnect', 'disconnect')]];
+  }
+  rows.push([button('Main menu', 'menu')]);
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+export function parseAction(raw) {
+  const [action, value, extra] = raw.split(':');
+  if (extra !== undefined) throw new Error('Invalid choice');
+  if (['minutes', 'queue', 'review', 'post', 'remove', 'retry'].includes(action)) {
+    if (!/^\d{1,15}$/.test(value || '')) throw new Error('Choose a valid number.');
+    if (action === 'minutes') {
+      const minutes = Number(value);
+      if (minutes < 1 || minutes > 10080) throw new Error('Use 1–10080 minutes.');
+      return [action, { value: minutes }];
+    }
+    return [action, ['queue', 'review'].includes(action) ? { page: Number(value) } : { id: value }];
+  }
+  if (!['menu', 'cancel', 'connect', 'interval', 'start', 'pause', 'disconnect', 'clear', 'clear_yes'].includes(action)) {
+    throw new Error('Open Menu and select a button.');
+  }
+  return [action, {}];
+}
+
+export function createHandlers(env, dependencies = {}) {
+  const fetcher = dependencies.fetch || fetch;
+  const owner = env.FORWARD_BOT_ADMIN_ID;
+  const valid = /^\d+$/.test(owner || '') && env.FORWARD_BOT_TOKEN &&
+    env.FORWARD_WEBHOOK_SECRET?.length >= 32 && env.FORWARD_CRON_SECRET?.length >= 32;
+  const rpc = dependencies.rpc || (async (name, data) => {
+    const response = await fetcher(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json',
+        apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+      body: JSON.stringify(data), signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error('Queue database unavailable');
+    return response.json();
+  });
+  const telegram = dependencies.telegram || (async (method, data) => {
+    const response = await fetcher(`https://api.telegram.org/bot${env.FORWARD_BOT_TOKEN}/${method}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data), signal: AbortSignal.timeout(12000),
+    });
+    let result;
+    try { result = await response.json(); } catch { throw new Error('Delivery acknowledgement missing'); }
+    if (!result.ok) throw new TelegramError(Number(result.error_code) || response.status);
+    return result.result;
+  });
+  const reply = async result => {
+    if (!result.silent) await telegram('sendMessage', {
+      chat_id: owner, ...renderMenu(result), link_preview_options: { is_disabled: true },
+    });
+  };
+  const response = (status = 200) => new Response(JSON.stringify({ ok: status === 200 }), {
+    status, headers: { 'Content-Type': 'application/json' },
+  });
+
+  return {
+    async webhook(request) {
+      if (request.method !== 'POST') return response(405);
+      if (!valid) return response(503);
+      if (!await matches(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.FORWARD_WEBHOOK_SECRET)) return response(403);
+      let update;
+      try {
+        const body = await request.text();
+        if (body.length > 1000000) return response(413);
+        update = JSON.parse(body);
+        if (!Number.isSafeInteger(update?.update_id)) return response(400);
+      } catch { return response(400); }
+      const q = update.callback_query;
+      const message = q?.message || update.message || {};
+      const from = q?.from || message.from || {};
+      if (String(from.id) !== owner || message.chat?.type !== 'private' || String(message.chat?.id) !== owner) return response();
+      try {
+        if (q?.id) {
+          try { await telegram('answerCallbackQuery', { callback_query_id: q.id }); } catch { /* stale callback: controls still work */ }
+        }
+        const context = await rpc('fb_context', { p_owner: owner, p_update: update.update_id });
+        if (context.replay) return response();
+        const s = context.snapshot.setting;
+        let action, data = {};
+        try {
+          const text = (message.text || '').trim();
+          const commands = { '/start': 'menu', '/menu': 'menu', '/pause': 'pause', '/resume': 'start', '/queue': 'queue:0', '/cancel': 'cancel' };
+          if (q) {
+            if (typeof q.data !== 'string' || !q.data.startsWith('sf:')) return response();
+            [action, data] = parseAction(q.data.slice(3));
+          } else if (commands[text]) [action, data] = parseAction(commands[text]);
+          else if (s.pending_action === 'connect') {
+            const target = message.forward_origin?.type === 'channel' ? String(message.forward_origin.chat.id) : text;
+            if (!/^(-100\d+|@[A-Za-z0-9_]{5,})$/.test(target)) throw new Error('Forward a channel post or send its -100... ID.');
+            const chat = await telegram('getChat', { chat_id: target });
+            if (chat.type !== 'channel') throw new Error('Select a channel.');
+            const me = await telegram('getMe', {});
+            const member = await telegram('getChatMember', { chat_id: chat.id, user_id: me.id });
+            if (member.status !== 'administrator' || !member.can_post_messages) throw new Error('Give this bot admin and Post Messages permission first.');
+            action = 'setchannel'; data = { id: String(chat.id), title: chat.title || String(chat.id) };
+          } else if (s.pending_action === 'interval') [action, data] = parseAction('minutes:' + text);
+          else if (message.has_protected_content) throw new Error('Protected messages cannot be copied.');
+          else {
+            const links = extractLinks(message);
+            if (links.length && Number.isSafeInteger(message.message_id)) {
+              action = 'enqueue'; data = { message_id: message.message_id,
+                fingerprint: await digest(links.join('\n')), summary: (message.text || message.caption || links[0]).slice(0, 160) };
+            } else action = 'menu';
+          }
+        } catch (error) {
+          // Only controlled input errors are shown; Telegram/network exceptions may contain secrets.
+          action = 'notice';
+          data = { text: error instanceof TelegramError ? 'Telegram could not verify the channel. Check its ID and bot permissions.' :
+            ['Invalid choice', 'Choose a valid number.', 'Use 1–10080 minutes.', 'Open Menu and select a button.',
+              'Forward a channel post or send its -100... ID.', 'Select a channel.',
+              'Give this bot admin and Post Messages permission first.', 'Protected messages cannot be copied.'].includes(error.message)
+              ? error.message : 'Could not verify this input. Use Menu and try again.' };
+        }
+        const result = await rpc('fb_control', { p_owner: owner, p_update: update.update_id, p_action: action, p_data: data });
+        try { await reply(result); } catch { /* Input is durable; a failed reply must not repeat mutations. */ }
+        return response();
+      } catch { return response(503); }
+    },
+
+    async tick(request) {
+      if (request.method !== 'POST') return response(405);
+      if (!valid) return response(503);
+      if (!await matches(request.headers.get('X-Forward-Cron-Secret'), env.FORWARD_CRON_SECRET)) return response(403);
+      try {
+        const post = await rpc('fb_claim', { p_owner: owner });
+        if (!post) return response();
+        let status = 'uncertain', message = null;
+        try {
+          const result = await telegram('copyMessage', { chat_id: post.destination_id,
+            from_chat_id: post.owner_id, message_id: post.source_message_id });
+          if (Number.isSafeInteger(result?.message_id)) { status = 'sent'; message = result.message_id; }
+        } catch (error) {
+          if (error instanceof TelegramError && error.code >= 400 && error.code < 500) status = 'failed';
+        }
+        await rpc('fb_finish', { p_owner: owner, p_id: post.id, p_claim: post.claim_token, p_status: status, p_message: message });
+        return response();
+      } catch { return response(503); }
+    },
+  };
+}
