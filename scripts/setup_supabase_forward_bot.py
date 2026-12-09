@@ -32,6 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project-ref', required=True)
     parser.add_argument('--move-from-render', action='store_true', help='Explicitly move an existing Render webhook.')
+    parser.add_argument('--configure-only', action='store_true', help='Skip deployment when both functions are already deployed.')
     args = parser.parse_args()
     if not re.fullmatch(r'[a-z0-9]{20}', args.project_ref):
         raise RuntimeError('Use the 20-character project reference from Supabase settings.')
@@ -40,9 +41,8 @@ def main():
         raise RuntimeError('Install Node.js/npm first, then run npx supabase login and link/db push.')
     token = getpass('New @VideoForwarbot BotFather token (hidden): ').strip()
     owner = input('Your numeric Telegram owner ID (same TELEGRAM_ADMIN_ID as Render): ').strip()
-    service_key = getpass('Supabase service_role key (hidden; only for one-time scheduler setup): ').strip()
-    if not re.fullmatch(r'\d+:[A-Za-z0-9_-]+', token) or not owner.isdigit() or not service_key:
-        raise RuntimeError('Invalid bot token / numeric owner ID / project key.')
+    if not re.fullmatch(r'\d+:[A-Za-z0-9_-]+', token) or not owner.isdigit():
+        raise RuntimeError('Invalid bot token / numeric owner ID.')
     project_url = f'https://{args.project_ref}.supabase.co'
     target = project_url + '/functions/v1/forward-webhook'
     me = telegram(token, 'getMe')
@@ -56,7 +56,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
 
     def run(*arguments):
-        result = subprocess.run([cli, '--yes', 'supabase', *arguments], cwd=root,
+        result = subprocess.run([cli, '--yes', 'supabase', *arguments, '--yes'], cwd=root,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:
             raise RuntimeError('Supabase CLI step failed: ' + arguments[0] + '. Check CLI login, project access and migrations. Secret-bearing output suppressed.')
@@ -70,13 +70,20 @@ def main():
         run('secrets', 'set', '--env-file', name, '--project-ref', args.project_ref)
     finally:
         Path(name).unlink(missing_ok=True)
-    print('Project secrets saved. Deploying the two Edge Functions...')
-    run('functions', 'deploy', 'forward-webhook', '--project-ref', args.project_ref)
-    run('functions', 'deploy', 'forward-tick', '--project-ref', args.project_ref)
-    headers = {'apikey': service_key, 'Authorization': 'Bearer ' + service_key}
-    rpc = project_url + '/rest/v1/rpc/'
-    post(rpc + 'fb_install_scheduler', {'p_origin': project_url, 'p_secret': cron_secret}, headers)
-    post(rpc + 'fb_context', {'p_owner': owner, 'p_update': -1}, headers)
+    if not args.configure_only:
+        print('Project secrets saved. Deploying the two Edge Functions...')
+        run('functions', 'deploy', 'forward-webhook', '--project-ref', args.project_ref)
+        run('functions', 'deploy', 'forward-tick', '--project-ref', args.project_ref)
+    # The authenticated CLI initializes Vault privately; no service-role key needs to be copied.
+    descriptor, name = tempfile.mkstemp(prefix='forward-scheduler-', suffix='.sql')
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as file:
+            # All interpolated values are constrained above to numeric IDs, fixed origins and hex secrets.
+            file.write(f"select public.fb_install_scheduler('{project_url}','{cron_secret}');\n"
+                       f"insert into public.fb_settings(owner_id) values('{owner}') on conflict do nothing;\n")
+        run('db', 'query', '--remote=' + args.project_ref, '--file', name)
+    finally:
+        Path(name).unlink(missing_ok=True)
     post(project_url + '/functions/v1/forward-tick', {}, {'X-Forward-Cron-Secret': cron_secret})
     telegram(token, 'setWebhook', url=target, secret_token=webhook_secret,
              allowed_updates=['message', 'callback_query'], max_connections=1, drop_pending_updates=False)

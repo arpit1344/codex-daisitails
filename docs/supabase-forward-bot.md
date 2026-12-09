@@ -19,10 +19,10 @@ In PowerShell, from this checkout:
 
 ```powershell
 Set-Location 'C:\Users\dell\Documents\Codex\2026-12-06\https-github-com-arpit1344-codex-daisitails\work\codex-daisitails'
-npx --yes supabase login
-npx --yes supabase link --project-ref kminbtmihrqwdnyievzp
-npx --yes supabase db push --dry-run
-npx --yes supabase db push
+npx.cmd --yes supabase login
+npx.cmd --yes supabase link --project-ref kminbtmihrqwdnyievzp
+npx.cmd --yes supabase db push --remote --dry-run
+npx.cmd --yes supabase db push --remote --yes
 ```
 
 Login is through Supabase's browser flow. If linking asks for the database password, enter it only in the terminal. The two migrations create `fb_settings`, `fb_posts`, `fb_updates`, restricted RPC functions and the minute Cron job. They do not change your Django/Neon tables. An existing project's unrelated migration history must be reconciled before pushing; do not reset the project or use `--include-all` blindly.
@@ -51,9 +51,12 @@ The installer asks locally for:
 
 - **@VideoForwarbot token**, entered without echo. The upload bot's token is not used.
 - Your **numeric Telegram ID** (the existing TELEGRAM_ADMIN_ID value).
-- This project's **legacy service_role key**, entered without echo, from Project Settings → API keys → Legacy API keys. It is only used locally for privileged one-time scheduler installation.
 
-Do not paste credentials into chat. The installer generates independent webhook/Cron secrets; saves the four bot secrets with Supabase CLI; deploys both functions; stores the Cron credential in Supabase Vault through a service-only RPC; checks the tick endpoint; and registers the new Telegram webhook/menu. Secret file contents and token-bearing HTTP error URLs are never printed. The temporary secret file is removed even on failure.
+The authenticated Supabase CLI configures Vault directly. No service_role key or access token needs to be copied or shared.
+
+Do not paste credentials into chat. The installer generates independent webhook/Cron secrets; saves the four bot secrets with Supabase CLI; deploys both functions; stores the Cron credential in Supabase Vault through a privileged CLI database query; checks the tick endpoint; and registers the new Telegram webhook/menu. Secret file contents and token-bearing HTTP error URLs are never printed. Temporary secret files are removed even on failure.
+
+If both functions have already been deployed, add **--configure-only** to skip re-deployment and just finish secret/webhook setup. Native Windows PowerShell execution-policy errors with npx.ps1 can be avoided by using **npx.cmd**; changing execution policy is unnecessary.
 
 If installation is interrupted, re-run it. This rotates function secrets and updates Vault. Do not run the installer during a time-critical active posting slot; secret rotation/deployment has a short transition period. A deployed function alone does not mean the bot is connected: setup must finish with webhook verification.
 
