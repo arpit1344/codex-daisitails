@@ -243,3 +243,17 @@ test('unrecognized pasted content gives feedback rather than silently showing a 
   await handler.webhook(request(message('Where is my video?')));
   assert.equal(saved.p_action, 'notice'); assert.match(saved.p_data.text, /No link/);
 });
+
+test('different forwarded posts sharing the same link remain separate queue items', async () => {
+  const fingerprints = [];
+  const handler = createHandlers(env, { rpc: async (name, data) => {
+    if (name === 'fb_context') return { snapshot: snapshot() };
+    fingerprints.push(data.p_data.fingerprint); return snapshot();
+  }, telegram: async () => ({}) });
+  for (const id of [100, 101, 100]) {
+    const update = message('https://t.me/shared-channel'); update.update_id = id;
+    update.message.forward_origin = { type: 'channel', chat: { id: -100111 }, message_id: id };
+    await handler.webhook(request(update));
+  }
+  assert.notEqual(fingerprints[0], fingerprints[1]); assert.equal(fingerprints[0], fingerprints[2]);
+});

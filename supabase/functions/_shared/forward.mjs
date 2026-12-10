@@ -29,6 +29,15 @@ export function isForwarded(message) {
 }
 
 async function fingerprintFor(message, links) {
+  if (isForwarded(message)) {
+    const origin = message.forward_origin;
+    if (origin?.type === 'channel' && origin.chat?.id && origin.message_id) {
+      return digest(JSON.stringify({ channel: origin.chat.id, message: origin.message_id }));
+    }
+    const media = message.video || message.document || message.animation || message.photo?.at(-1) || {};
+    return digest(JSON.stringify({ text: message.text || message.caption || '',
+      media: media.file_unique_id || media.file_id || '', links }));
+  }
   if (links.length) return digest(links.join('\n'));
   const media = message.video || message.document || message.animation || message.photo?.at(-1) || {};
   return digest(JSON.stringify({ text: message.text || message.caption || '',
@@ -93,10 +102,10 @@ export function renderMenu(result) {
         `${s.paused ? 'PAUSED' : 'RUNNING'} | Every ${s.interval_minutes} minutes | Up to ${s.batch_size || 1} messages per batch\n` +
         `Pending: ${result.counts.queued} | Sent: ${result.counts.sent} | Needs review: ${result.counts.review}\n` +
         `Next slot: ${timeIST(s.next_due)}\nScheduler last checked: ${timeIST(s.last_tick)}\n\n` +
-        'Forward messages or paste links here. One message = one post; its photo/caption stays together. Album messages are separate posts. First post: one interval after Start.';
+        'Forward messages or paste links here, then tap Start. The first available batch sends immediately; later batches follow your interval. Photos/captions stay together; album messages are separate posts.';
       rows = [[button('Connect channel', 'connect'), button('Change interval', 'interval')],
         [button('Messages per batch', 'batch')],
-        [button('Start / Resume', 'start'), button('Pause', 'pause')],
+        [button('Start / First batch now', 'start'), button('Pause', 'pause')],
         [button('View queue', 'queue:0'), button('Failed / uncertain', 'review:0')],
         [button('Clear queue', 'clear'), button('Disconnect', 'disconnect')]];
   }

@@ -11,9 +11,11 @@ before(async () => {
   await db.exec(await readFile(new URL('../migrations/20261209000100_forward_bot.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../migrations/20261209000300_align_delivery_slots.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../migrations/20261209000400_forward_batches.sql', import.meta.url), 'utf8'));
+  await db.exec('create table test_tick_requests(id integer generated always as identity); create function public.fb_schedule_request() returns bigint language sql as $$ insert into test_tick_requests default values returning id::bigint; $$;');
+  await db.exec(await readFile(new URL('../migrations/20261211000100_immediate_first_batch.sql', import.meta.url), 'utf8'));
 });
 after(async () => { await db?.close(); });
-beforeEach(async () => { await db.exec('truncate public.fb_settings, public.fb_posts, public.fb_updates restart identity cascade;'); });
+beforeEach(async () => { await db.exec('truncate public.fb_settings, public.fb_posts, public.fb_updates, test_tick_requests restart identity cascade;'); });
 const rpc = async (name, args) => (await db.query(`select public.${name}(${args.map((_, i) => '$' + (i + 1)).join(',')}) as value`, args)).rows[0].value;
 let update = 0;
 const control = (action, data = {}, id = ++update, owner = '42') => rpc('fb_control', [owner, id, action, JSON.stringify(data)]);
@@ -64,15 +66,32 @@ test('pause stops claims; scheduler heartbeat remains visible even while paused'
   const state = await control('menu'); assert.ok(state.setting.last_tick);
 });
 
-test('subsequent slots are minute-aligned despite tick milliseconds; first slot is preserved', async () => {
+test('Start makes first batch immediately due; subsequent slots stay minute-aligned', async () => {
   await enqueue(1); await enqueue(2);
   await control('connect'); await control('setchannel', { id: '-100123', title: 'Private' }); await control('start');
-  assert.equal(await rpc('fb_claim', ['42']), null); // Never send before the first full interval.
-  await db.exec("update public.fb_settings set next_due=now()-interval '1 minute';");
   assert.ok(await rpc('fb_claim', ['42']));
   const due = (await db.query("select next_due=date_trunc('minute',next_due) as aligned, next_due>now() as future from public.fb_settings")).rows[0];
   assert.equal(due.aligned, true); assert.equal(due.future, true);
   assert.equal(await rpc('fb_claim', ['42']), null); // Never claim two in the same slot.
+});
+
+test('Start triggers an immediate tick once, then remaining messages wait for the interval', async () => {
+  for (let n = 1; n <= 15; n++) await enqueue(n);
+  await control('connect'); await control('setchannel', { id: '-100123', title: 'Private' });
+  await control('batchsize', { value: 10 }); await control('minutes', { value: 30 });
+  const state = await control('start', {}, 99991);
+  assert.match(state.notice, /sends now/);
+  assert.equal((await db.query('select count(*) from test_tick_requests')).rows[0].count, 1);
+  await control('start', {}, 99991); await control('start');
+  assert.equal((await db.query('select count(*) from test_tick_requests')).rows[0].count, 1);
+  const batch = await rpc('fb_claim_batch', ['42']); assert.equal(batch.posts.length, 10);
+  for (const p of batch.posts) {
+    await rpc('fb_begin_post', ['42', p.id, batch.claim_token]);
+    await rpc('fb_finish', ['42', p.id, batch.claim_token, 'sent', Number(p.id)]);
+  }
+  await rpc('fb_release_batch', ['42', batch.claim_token]);
+  assert.equal((await control('menu')).counts.queued, 5);
+  assert.equal(await rpc('fb_claim_batch', ['42']), null);
 });
 
 test('claim ownership and token guard delivery; crashed claim becomes uncertain', async () => {
