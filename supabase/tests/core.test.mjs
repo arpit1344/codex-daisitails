@@ -198,3 +198,48 @@ test('batch input wizard saves a custom number', async () => {
   await handler.webhook(request(message('10')));
   assert.equal(control.p_action, 'batchsize'); assert.equal(control.p_data.value, 10);
 });
+
+test('forwarded links and photo captions still queue while a batch/interval form is open', async () => {
+  for (const pending of ['batch', 'interval']) {
+    for (const photo of [false, true]) {
+      let control;
+      const handler = createHandlers(env, { rpc: async (name, data) => {
+        if (name === 'fb_context') { const s = snapshot(); s.setting.pending_action = pending; return { snapshot: s }; }
+        control = data; return snapshot();
+      }, telegram: async () => ({}) });
+      const update = message('https://disk.example/new');
+      if (photo) { update.message.caption = update.message.text; delete update.message.text; update.message.photo = [{ file_id: 'photo' }]; }
+      await handler.webhook(request(update));
+      assert.equal(control.p_action, 'enqueue');
+    }
+  }
+});
+
+test('bare domains, UTF-16 Telegram URL entities and link buttons are detected', () => {
+  const text = '🔥 diskwala.com/share/abc';
+  assert.deepEqual(extractLinks({ text, entities: [{ type: 'url', offset: 3, length: 23 }] }), ['https://diskwala.com/share/abc']);
+  assert.deepEqual(extractLinks({ caption: 'Open www.example.com/watch?id=4' }), ['https://www.example.com/watch?id=4']);
+  assert.deepEqual(extractLinks({ text: 'Watch video', reply_markup: { inline_keyboard: [[{ text: 'Open', url: 'https://example.com/clip' }]] } }), ['https://example.com/clip']);
+});
+
+test('forwarded media without a visible URL queues instead of disappearing into a settings form', async () => {
+  let saved;
+  const handler = createHandlers(env, { rpc: async (name, data) => {
+    if (name === 'fb_context') { const s = snapshot(); s.setting.pending_action = 'batch'; return { snapshot: s }; }
+    saved = data; return snapshot();
+  }, telegram: async () => ({}) });
+  const update = message('');
+  update.message.forward_origin = { type: 'channel', chat: { id: -10011 }, message_id: 22 };
+  update.message.photo = [{ file_unique_id: 'unique', file_id: 'photo' }];
+  await handler.webhook(request(update));
+  assert.equal(saved.p_action, 'enqueue'); assert.equal(saved.p_data.summary, 'Forwarded media message');
+});
+
+test('unrecognized pasted content gives feedback rather than silently showing a menu', async () => {
+  let saved;
+  const handler = createHandlers(env, { rpc: async (name, data) => {
+    if (name === 'fb_context') return { snapshot: snapshot() }; saved = data; return snapshot();
+  }, telegram: async () => ({}) });
+  await handler.webhook(request(message('Where is my video?')));
+  assert.equal(saved.p_action, 'notice'); assert.match(saved.p_data.text, /No link/);
+});

@@ -58,7 +58,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
 
     def run(*arguments):
-        result = subprocess.run([cli, '--yes', 'supabase', *arguments, '--yes'], cwd=root,
+        result = subprocess.run([cli, '--yes', 'supabase@3.5.0', *arguments, '--yes'], cwd=root,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:
             raise RuntimeError('Supabase CLI step failed: ' + arguments[0] + '. Check CLI login, project access and migrations. Secret-bearing output suppressed.')

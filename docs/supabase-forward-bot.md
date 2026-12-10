@@ -65,7 +65,7 @@ If installation is interrupted, re-run it. This rotates function secrets and upd
 1. Open **https://t.me/VideoForwarbot** and send **/start**.
 2. Add the bot as channel admin with Post Messages enabled.
 3. Tap **Connect channel**, then forward a channel post or send the private channel's `-100...` ID. A private invite link is not a channel ID.
-4. Forward link messages. One message is one scheduled post; photos and captions stay together. Album members are separate posts; members without URLs are not queued. Identical URL sets already queued/sent are skipped.
+4. Forward original messages or paste links. One message is one scheduled post; photos and captions stay together. Bare domains, Telegram URL entities, hidden hyperlinks and available URL buttons are recognized. Forwarded media messages also queue when no visible URL is present; album members remain separate posts. Identical URL sets already queued/sent are skipped.
 5. Set **Change interval**, then **Messages per batch**, then **Start / Resume**. Example: interval 60 minutes + batch size 10 sends up to ten messages each hour. Choose 1, 5, 10, 20 or send a custom number from 1–20. The first batch is one full interval after Start. Defaults: one hour and one message per batch. Existing settings keep their current interval; batch size starts at one.
 6. Check **Scheduler last checked**, pending count and sent count. Pause/remove/review/clear/disconnect are menu buttons. Bulk input acknowledges item 1 and every 10 pending posts rather than sending 200 replies.
 
@@ -80,6 +80,8 @@ Batch messages are sequential, with at least 1.1 seconds of additional spacing b
 - HTTP 403 on tick: Vault Cron secret and `FORWARD_CRON_SECRET` differ; re-run installer.
 - No Cron HTTP requests: verify Vault contains `forward_bot_project_url` and `forward_bot_cron_secret`; the job deliberately does nothing before configuration.
 - Native menu absent: send `/start`. Old Render menu messages are deliberately ignored; new callbacks use a separate prefix to prevent an old Remove button targeting a different new queue item.
+- New links not entering the queue: forwarded links/media take priority over unfinished batch/interval input forms. Unrecognized non-forwarded content now gets an explicit explanation instead of a silent menu reply. Check the pending count after forwarding; the first accepted item and every ten pending items get a progress acknowledgement.
+- If Windows Application Control blocks the newer Supabase CLI executable, the installer uses the tested official `supabase@3.5.0` release. No Windows security policy needs to be disabled.
 - Telegram HTTP 400 while registering a chat-scoped menu before the owner's first private message is nonfatal. Setup keeps the webhook; `/start` or `/menu` retries native command registration while displaying working inline controls. The owner ID must be your personal user ID, not the bot ID/token prefix.
 - `forward-tick/setup` is a maintenance endpoint protected by the same private Cron credential. It rechecks bot identity, preserves unrelated webhooks, configures only the fixed project webhook, and reports a safe stage/code without credentials. This allows an administrator to finish a partial setup using the Vault credential without re-entering the bot token.
 - Function returns 503: check the four secrets and database migrations. The bot is not considered live until a real owner message and timed channel post have been tested.

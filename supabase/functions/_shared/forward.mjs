@@ -8,8 +8,32 @@ export function extractLinks(message) {
   const links = text.match(/https?:\/\/[^\s<>]+/g) || [];
   for (const entity of [...(message.entities || []), ...(message.caption_entities || [])]) {
     if (entity.type === 'text_link' && /^https?:\/\//i.test(entity.url || '')) links.push(entity.url);
+    // Telegram offsets use UTF-16 code units, exactly like JavaScript slice.
+    if (entity.type === 'url' && Number.isInteger(entity.offset) && Number.isInteger(entity.length)) {
+      const value = text.slice(entity.offset, entity.offset + entity.length);
+      links.push(/^https?:\/\//i.test(value) ? value : 'https://' + value);
+    }
+  }
+  for (const row of message.reply_markup?.inline_keyboard || []) {
+    for (const button of row) if (/^https?:\/\//i.test(button.url || '')) links.push(button.url);
+  }
+  // Pasted bare domains may arrive without Telegram URL entities.
+  for (const match of text.matchAll(/(?:^|\s|[([])((?:www\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?::\d+)?(?:[/?#][^\s<>]*)?)/gi)) {
+    links.push('https://' + match[1]);
   }
   return [...new Set(links.map(link => link.replace(/[.,;!]+$/, '')))].sort();
+}
+
+export function isForwarded(message) {
+  return Boolean(message.forward_origin || message.forward_from || message.forward_from_chat || message.forward_date);
+}
+
+async function fingerprintFor(message, links) {
+  if (links.length) return digest(links.join('\n'));
+  const media = message.video || message.document || message.animation || message.photo?.at(-1) || {};
+  return digest(JSON.stringify({ text: message.text || message.caption || '',
+    media: media.file_unique_id || media.file_id || '',
+    channel: message.forward_origin?.chat?.id || '', source: message.forward_origin?.message_id || '' }));
 }
 
 async function digest(value) {
@@ -69,7 +93,7 @@ export function renderMenu(result) {
         `${s.paused ? 'PAUSED' : 'RUNNING'} | Every ${s.interval_minutes} minutes | Up to ${s.batch_size || 1} messages per batch\n` +
         `Pending: ${result.counts.queued} | Sent: ${result.counts.sent} | Needs review: ${result.counts.review}\n` +
         `Next slot: ${timeIST(s.next_due)}\nScheduler last checked: ${timeIST(s.last_tick)}\n\n` +
-        'Forward link messages here. One message = one post; its photo/caption stays together. Album messages are separate posts. First post: one interval after Start.';
+        'Forward messages or paste links here. One message = one post; its photo/caption stays together. Album messages are separate posts. First post: one interval after Start.';
       rows = [[button('Connect channel', 'connect'), button('Change interval', 'interval')],
         [button('Messages per batch', 'batch')],
         [button('Start / Resume', 'start'), button('Pause', 'pause')],
@@ -185,16 +209,18 @@ export function createHandlers(env, dependencies = {}) {
             const member = await telegram('getChatMember', { chat_id: chat.id, user_id: me.id });
             if (member.status !== 'administrator' || !member.can_post_messages) throw new Error('Give this bot admin and Post Messages permission first.');
             action = 'setchannel'; data = { id: String(chat.id), title: chat.title || String(chat.id) };
+          } else if (message.has_protected_content) throw new Error('Protected messages cannot be copied.');
+          else if ((extractLinks(message).length || isForwarded(message)) && Number.isSafeInteger(message.message_id)) {
+            // Forwarded URLs/photos must not be swallowed by an unfinished numeric settings form.
+            const links = extractLinks(message);
+            action = 'enqueue'; data = { message_id: message.message_id,
+              fingerprint: await fingerprintFor(message, links),
+              summary: (message.text || message.caption || links[0] || 'Forwarded media message').slice(0, 160) };
           } else if (s.pending_action === 'interval') [action, data] = parseAction('minutes:' + text);
           else if (s.pending_action === 'batch') [action, data] = parseAction('batchsize:' + text);
-          else if (message.has_protected_content) throw new Error('Protected messages cannot be copied.');
-          else {
-            const links = extractLinks(message);
-            if (links.length && Number.isSafeInteger(message.message_id)) {
-              action = 'enqueue'; data = { message_id: message.message_id,
-                fingerprint: await digest(links.join('\n')), summary: (message.text || message.caption || links[0]).slice(0, 160) };
-            } else action = 'menu';
-          }
+          else if (text || message.photo || message.video || message.document) {
+            action = 'notice'; data = { text: 'No link/forward detected. Forward the original message, or paste its complete website link.' };
+          } else action = 'menu';
         } catch (error) {
           // Only controlled input errors are shown; Telegram/network exceptions may contain secrets.
           action = 'notice';
